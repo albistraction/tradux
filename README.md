@@ -3,8 +3,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/tradux-mark-dark.svg" />
-  <img src="docs/assets/tradux-mark.svg" alt="Tradux" width="168" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/tradux-wordmark-reverse.svg" />
+  <img src="docs/assets/tradux-wordmark.svg" alt="Tradux" width="280" />
 </picture>
 
 # Tradux

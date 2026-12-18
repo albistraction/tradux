@@ -20,8 +20,12 @@ app.Use(async (context, next) =>
 });
 
 app.UseDefaultFiles();
+var contentTypes = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
+contentTypes.Mappings[".webmanifest"] = "application/manifest+json"; // ícones PWA do kit de marca
+
 app.UseStaticFiles(new StaticFileOptions
 {
+    ContentTypeProvider = contentTypes,
     // Editor sempre atualizado: o navegador revalida cada arquivo (ETag → 304 quando nada mudou).
     // Sem isso, módulos JS antigos ficavam em cache e geravam templates com regras velhas.
     OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache",
