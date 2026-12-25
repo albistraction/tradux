@@ -5,6 +5,7 @@
     <Project Path="src/Tradux.Contracts/Tradux.Contracts.csproj" />
     <Project Path="src/Tradux.Domain/Tradux.Domain.csproj" />
     <Project Path="src/Tradux.Engine/Tradux.Engine.csproj" />
+    <Project Path="src/Tradux.Infrastructure.Anthropic/Tradux.Infrastructure.Anthropic.csproj" />
     <Project Path="src/Tradux.Infrastructure.MongoDb/Tradux.Infrastructure.MongoDb.csproj" />
     <Project Path="src/Tradux.Knowledge/Tradux.Knowledge.csproj" />
     <Project Path="src/Tradux.Web/Tradux.Web.csproj" />

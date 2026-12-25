@@ -14,7 +14,7 @@ namespace Tradux.Api;
 /// <param name="Version">Versão de snapshot fixada; omitida = versão ativa.</param>
 /// <param name="CorrelationId">Ecoado no resultado; gerado quando ausente.</param>
 /// <param name="Versions">Fallback: versões candidatas em ordem; a primeira válida é usada (seção 17).</param>
-public sealed record GenerateXmlBody(JsonElement Data, int? Version = null, string? CorrelationId = null, IReadOnlyList<int>? Versions = null);
+public sealed record GenerateXmlBody(JsonElement Data, int? Version = null, string? CorrelationId = null, IReadOnlyList<int>? Versions = null, string? Layout = null);
 
 /// <summary>
 /// Endpoints HTTP v1 (seção 26). Só convertem transporte ⇄ contrato e
@@ -53,7 +53,7 @@ public static class GenerationEndpoints
             .WithSummary("Gera o XML de destino a partir de um XML de origem (no formato do XSD de origem do template) — ADR-0015.")
             .WithDescription(
                 "Corpo: o XML de origem (application/xml; a codificação declarada no XML é respeitada). Query: `version` (fixa), " +
-                "`versions` (fallback, ex.: 3,2), `correlationId`. 200: mesmo resultado de `POST …/xml` — XML fora do XSD de origem " +
+                "`versions` (fallback, ex.: 3,2), `correlationId`, `validateSource=false` (quem chama já validou pelo XSD de origem). 200: mesmo resultado de `POST …/xml` — XML fora do XSD de origem " +
                 "vem como `SOURCE_XML_INVALID` (linha/coluna); template sem XSD de origem, `TEMPLATE_WITHOUT_SOURCE_SCHEMA`. " +
                 "404: sem snapshot publicado. 400: pedido inválido ou acima dos limites; 413: corpo acima do limite da geração (`Tradux:Generation:MaxRequestBytes`).");
 
@@ -83,18 +83,20 @@ public static class GenerationEndpoints
         XmlGenerationService generationService,
         ILoggerFactory loggers,
         Tradux.Application.Diagnostics.DiagnosticCaptureService capture,
+        HttpContext http,
         CancellationToken cancellationToken)
     {
-        var request = new GenerateXmlRequest(organizationId, templateId, operation, body.Data)
-        {
-            Version = body.Version,
-            CorrelationId = body.CorrelationId,
-            CandidateVersions = body.Versions,
-        };
-
         GenerationResult result;
         try
         {
+            var request = new GenerateXmlRequest(organizationId, templateId, operation, body.Data)
+            {
+                Version = body.Version,
+                CorrelationId = body.CorrelationId,
+                CandidateVersions = body.Versions,
+                Layout = body.Layout,
+                Parameters = TemplateRequests.QueryParameters(http.Request),
+            };
             result = await generationService.GenerateAsync(request, cancellationToken);
         }
         catch (ArgumentException ex)
@@ -133,14 +135,16 @@ public static class GenerationEndpoints
         CancellationToken cancellationToken,
         int? version = null,
         string? versions = null,
-        string? correlationId = null)
+        string? correlationId = null,
+        string? layout = null,
+        bool validateSource = true)
     {
         if (!TemplateRequests.TryKey(organizationId, templateId, operation, out var key, out var problem))
         {
             return problem;
         }
 
-        var (result, invalid) = await TemplateRequests.TransformAsync(key, request, generationService, loggers.GenerationLogger(), version, versions, correlationId, cancellationToken);
+        var (result, invalid) = await TemplateRequests.TransformAsync(key, request, generationService, loggers.GenerationLogger(), version, versions, correlationId, cancellationToken, layout, validateSource);
         if (result is null)
         {
             return invalid!;

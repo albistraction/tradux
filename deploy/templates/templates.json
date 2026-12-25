@@ -1,0 +1,7 @@
+{
+  // Manifesto de deploy (ADR-0031): pacotes que o serviço em modo Runtime carrega ao subir.
+  // Exporte o pacote no editor (Versões > Exportar), coloque o .traduxpkg nesta pasta e
+  // acrescente um item. "template", "operacao" e "assumir" são opcionais.
+  "templates": [
+  ]
+}

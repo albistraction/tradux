@@ -51,7 +51,8 @@ public sealed record CollectionEntry(
     string SourceCollectionPath,
     RuleNode? Filter = null,
     RuleNode? OrderByKey = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SingleObjectAsItem = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SingleObjectAsItem = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MappingTemplate? WhenEmpty = null);
 
 /// <summary>
 /// Regra de um nó de destino, endereçado por caminho lógico: escalar

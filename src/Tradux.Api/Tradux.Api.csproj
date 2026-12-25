@@ -12,6 +12,7 @@
     <ProjectReference Include="..\Tradux.Engine\Tradux.Engine.csproj" />
     <ProjectReference Include="..\Tradux.Contracts\Tradux.Contracts.csproj" />
     <ProjectReference Include="..\Tradux.Infrastructure.MongoDb\Tradux.Infrastructure.MongoDb.csproj" />
+    <ProjectReference Include="..\Tradux.Infrastructure.Anthropic\Tradux.Infrastructure.Anthropic.csproj" />
     <ProjectReference Include="..\Tradux.Knowledge\Tradux.Knowledge.csproj" />
   </ItemGroup>
 

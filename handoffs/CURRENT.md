@@ -2,66 +2,70 @@
 
 ## Estado
 
-Fase 22 (ADR-0025: o produto é só o microsserviço) commitada em 2026-11-16 (99b27ab).
-Em 2026-11-17/18 o usuário instalou a skill `untangle-codebase` e pediu para rodá-la, com os extras
-"Comments" e "Tests". Foram 4 ondas, todas commitadas:
+Fase 24 continua. Depois das versões de layout (ADR-0030, handoff em
+`handoffs/archive/2026-12-03-fase24-layouts.md`), três pedidos do usuário em 2026-12-03.
+Fases 23 e 24 **commitadas** em 2026-12-25, a pedido do usuário.
 
-- e32211e: saem a entrada por objeto C# e os `GenerationEvents` (decisão do usuário).
-  `CacheRefreshingSnapshotRepository` atualiza o cache em toda gravação. Os handlers HTTP
-  (`TemplateRequests`) são compartilhados com as rotas `/v1/organizations/…`, que ficaram
-  (decisão do usuário). `tests/Shared/Drivers` saiu. O editor foi dividido.
-- 3d5a31e: Xsd e motor sem sobras. Importação só em memória. `ScalarValues` (os operadores
-  deixam de aceitar separador de milhar). `SignedByCaller`.
-- e2da5d9: núcleo único de publicação (compila uma vez). Um só leitor de XML de origem.
-  `IndexGuard` único. Opções tipadas. Limite de corpo por rota.
-- onda 4: entrada JSON com limites configurados até os gates. A regressão lista o cenário não
-  comparado. A auditoria do rascunho fica no serviço. `DuplicateKey` único.
+### 1. Template como artefato — ADR-0031 (feito e testado)
 
-Decisões: ADR-0025 §8 e DECISIONS (2026-11-17). O log da refatoração ficou no scratchpad da
-sessão, que não é durável. O essencial está no ADR e nas mensagens de commit.
+- `Tradux:Mode`:
+  - `Authoring` (padrão): todas as rotas;
+  - `Runtime`: só listar, converter e ler versões (`Program.cs`,
+    `MapTraduxServiceEndpoints(authoring:)`).
+- `Tradux:Seed:Manifest`:
+  - `templates.json` com pacote → organização;
+  - carregado por `TemplateSeedHostedService` (`src/Tradux.Api/TemplateSeeding.cs`) e
+    `TemplateSeedService` (`src/Tradux.Application/Seeding/`), pelos gates;
+  - idempotente por hash: inalterado, reativa ou publica;
+  - `/health/ready` só fica pronto depois da carga.
+- Dono único:
+  - coleção `templateOwners` (`MongoTemplateOwnershipStore`);
+  - template `seed` recusa publicar, rollback e import com 409 `TEMPLATE_MANAGED_BY_SEED`;
+  - `"assumir": true` toma um template da API;
+  - `PUT /v1/templates/{t}/owner`.
+- `GET /v1/templates/{t}/versions/{v}/package` exporta o pacote. No editor, o botão "Exportar"
+  fica nas Versões, com aviso e sem "Reativar" quando o dono é `seed`.
+- Deploy: `deploy/docker-compose.runtime.yml` + `deploy/templates/templates.json`.
+- Testes:
+  - `TemplateSeedTests` (7);
+  - `TemplateArtifactGateTests` (integração, 3);
+  - `SourceValidationOptOutTests` (2).
 
-Verificado em 2026-11-18:
-- build com 0 avisos;
-- `dotnet test` 554/554;
-- `node --test` 38/38;
-- e2e `golden-path.mjs` GATE OK, depois da onda 4.
+### 2. Validação do XSD de origem como parâmetro (feito e testado)
 
-Em 2026-11-19 o projeto foi renomeado para **Tradux** (ADR-0026). Os renomes:
-- `Nfse.Mapping.*` → `Tradux.*`;
-- `Tradux.slnx`;
-- configuração `Tradux:`;
-- variáveis `TRADUX_*`;
-- credencial `tradux_`;
-- banco padrão `tradux-mapping`;
-- pacote `tradux-package/1`.
+`?validateSource=false` em `/convert` e `…/transform`. O padrão valida. O XML gerado é sempre
+validado pelo destino. Os gates sempre validam a origem. Registrado em `DECISIONS.md`.
 
-Build 0 avisos, `dotnet test` 554/554, e2e GATE OK.
-A base de dev foi copiada para `tradux-mapping`; o banco `nfse-mapping` ficou intacto e pode ser
-apagado quando o usuário quiser.
-O `<pasta-dev>\iniciar.ps1` já aponta para `src/Tradux.{Api,Web}`.
+### 3. Parâmetros no corpo + códigos de erro (EM ANDAMENTO)
 
-Repositório público: `https://github.com/albistraction/tradux` (branch `main`, commit único).
-A documentação foi neutralizada antes de publicar: ERP genérico e caminhos locais como `<pasta-dev>`.
-Não versione nome de cliente, caminho da máquina nem fonte de terceiros.
+Pedido:
 
-## Próxima tarefa exata
+- "tira os parametros da url e coloca no corpo do rest, uma array chamada parametros que tem obj
+  chave valor";
+- obrigatório recusa com mensagem explícita;
+- código de erro em todo erro de tela.
 
-0. Apagar a pasta vazia e não versionada `tests/Nfse.Mapping.Web.Tests`. Ela estava travada
-   por algum processo do usuário.
-1. Revisão independente (agente `reviewer`) da Fase 22 + untangle, que é o gate item 6.
-2. Se houver Docker: `docker compose -f deploy/docker-compose.yml --env-file deploy/.env up --build`.
-3. Perguntar ao usuário se limpa os templates `pedido-e2e-*`/`nota-erp-e2e-*`/`nota-erp-ext-*`
-   da base de dev.
-4. Decisões pendentes, que mudam comportamento ou contrato:
-   - `DraftTestRequest.Data` obrigatório;
-   - editor só abre a operação `default`;
-   - credenciais por HTTP;
-   - captura diagnóstica no `/convert`.
+Feito:
 
-## Como retomar
+- `RequestParameterUsage.Required` + `CompiledTemplate.RequiredParameters`;
+- recusa `REQUIRED_PARAMETER_MISSING` na geração e no teste do editor;
+- `RequestParameters.FromList` e `Contracts.RequestParameter(Chave, Valor)`;
+- códigos `PARAMETER_*` (`CodedArgumentException`);
+- no editor, o select "Se não vier" do param.
 
-- MongoDB de dev: `pwsh -NoProfile -File <pasta-dev>\iniciar.ps1`, que sobe também
-  a API (:5220) e o editor (:5230).
-- Credencial dev: `tradux_dev-admin-org-a`.
-- e2e: `node tests/Tradux.Web.Tests/e2e/golden-path.mjs`. Ele grava templates na base de dev.
-- Dívidas: `docs/PROJECT_STATE.md` → "Dívida técnica aceita".
+Falta:
+
+- convert com corpo JSON `{ xml, parametros }`, mantendo o XML puro sem parâmetros; `/xml` e
+  `/transform`; remover `?param.` (`TemplateRequests.QueryParameters`, `DesignEndpoints`);
+- checkbox "Obrigatório" no editor;
+- `code` no ProblemDetails;
+- códigos em todas as mensagens do editor;
+- catálogo `docs/api/ERROR_CODES.md` com teste que confere os códigos usados.
+
+## Observações
+
+- A API local do usuário (:5220) trava `bin/`: build e teste com `--artifacts-path artifacts/build`
+  (dentro do repo; uma pasta fora quebra `RepositoryPaths`).
+- O e2e completo passa de 10 min na máquina. Rode por partes (`E2E_ONLY=C`).
+- Itaborai, na aba do Chrome: ajustes feitos (ChaveSeguranca, infSde removido, IE vazia), ainda
+  não publicados.

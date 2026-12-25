@@ -66,3 +66,9 @@ export const dateTime = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR') : 
 let uid = 0;
 /** Id único para ligar <label for> a controles. */
 export const nextId = (prefix = 'c') => `${prefix}-${++uid}`;
+
+/** Propriedades CSS por CSSOM (a CSP do editor não permite atributo style). */
+export function css(element, props) {
+  for (const [key, value] of Object.entries(props)) element.style.setProperty(key, String(value));
+  return element;
+}

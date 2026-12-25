@@ -29,7 +29,9 @@ public class DesignApiTests(MongoFixture mongo)
         await using var factory = new ApiFactory(mongo);
         var operators = await factory.CreateClient().GetFromJsonAsync<List<OperatorInfo>>("/v1/design/operators", JsonSerializerOptions.Web);
 
-        Assert.Equal(26, operators!.Count); // 24 da seção 13 + ifElse e truncate (Fase 21)
+        // O catálogo inteiro (24 da seção 13 + ifElse/truncate da Fase 21 + os da ADR-0027), sem exceção.
+        Assert.Equal(Tradux.Engine.Operators.RuleOperatorCatalog.CreateDefault().Describe().Count, operators!.Count);
+        Assert.Contains(operators, o => o.Name == "lookupColumn" && o.Category == "Tabelas");
         Assert.Contains(operators, o => o.Name == "formatDate" && o.Category == "Formatação");
     }
 

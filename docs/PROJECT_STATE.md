@@ -5,19 +5,18 @@
 
 ## Fase ativa
 
-**Fase 22 — o produto é só o microsserviço tradutor (ADR-0025).** Implementada e
-commitada em 2026-11-16 (99b27ab). Em 2026-11-17/18 o usuário pediu a refatoração
-"untangle-codebase" (com remoção de comentários e testes inúteis): 4 ondas commitadas
-(e32211e, 3d5a31e, e2da5d9 e a onda 4), decisões em ADR-0025 §8. Itens 1–5 do gate
-verificados; falta o item 6: revisão independente (agente `reviewer`).
-
-Em 2026-11-19 o projeto foi renomeado para **Tradux** (ADR-0026): `Nfse.Mapping.*` →
-`Tradux.*`, configuração `Tradux:`, credencial `tradux_`, banco padrão `tradux-mapping`.
+**Fase 24 — versões de layout de um template, identificadas pelo XML (ADR-0030).** Pedida pelo
+usuário em 2026-12-03 e implementada no mesmo dia. Um template aceita várias versões do layout
+(ex.: DPS 1.01 e 1.04). Cada versão tem XSD de origem, DE-PARA e XSD de destino próprios. A
+versão é identificada no XML por condições sobre uma ou várias tags, e o fallback é configurado
+no template. Commitada em 2026-12-25, junto com a Fase 23.
 
 ## Objetivo atual
 
-Fechar a Fase 22: revisão independente e decidir com o usuário o que fazer com os
-templates de teste que o e2e grava na base de desenvolvimento.
+Gate da Fase 24 cumprido em 2026-12-03 (`docs/ROADMAP.md`). Itens 1 a 5 têm evidência em "Último
+resultado de testes" e em "Resultado da revisão independente da Fase 24". A verificação final pelo
+conselho e as pendências para uma próxima fase estão no fim do ADR-0030. Aguarda a decisão do
+usuário sobre a próxima fase.
 
 ## Concluído
 
@@ -1212,19 +1211,33 @@ separada, vai ser apenas um microserviço"; versionamento pelo serviço, não pe
 
 ## Em andamento
 
-Fase 22: falta a revisão independente.
+Fase 24 implementada, revisada e com os achados da revisão corrigidos. Itens que ficam como
+débito: ver "Resultado da revisão independente da Fase 24".
+
+Fase 23 (anterior) integrada e verificada pelo conselho (ver "Resultado da revisão independente da Fase 23").
+Extensões de 2026-11-27, pedidas pelo usuário depois da entrega:
+- editor abre templates de operação diferente de `default` (cadastros anteriores ao ADR-0025);
+- busca nas listas longas de campos (`ui/searchSelect.js`);
+- assistente de mapeamento com o Claude (ADR-0028): porta `Application/Assistant`, adaptador
+  `Tradux.Infrastructure.Anthropic` (SDK `Anthropic` 13.14.0), rota `/v1/design/assistant`,
+  permissão `assistant.use`, painel "Assistente" e botão "Sugerir com o Claude".
+
+Commitado em 2026-12-25, a pedido do usuário.
 
 ## Próximo passo exato
 
-1. Revisão independente da Fase 22 + untangle (agente `reviewer`).
-2. Construir e subir o compose num ambiente com Docker (`deploy/`). Esta máquina não
-   tem Docker, então as imagens **não foram construídas**.
-3. O e2e grava templates `pedido-e2e-*` e `nota-erp-e2e-*` na base de desenvolvimento
-   (`<pasta-dev>/mongo-data`, org-a). Perguntar ao usuário se quer limpá-los.
-4. O exemplo do ERP (`<pasta-dev>/exemplos/dps-erp-webservice`) usava o
-   conversor gerado, que saiu. O template `webservice-nfse-erp` publicado continua
-   convertendo pelo serviço. A operação dele não foi conferida: se não for `default`,
-   chame com `?operation=<operação>`.
+0. Fase 24: commitada com a Fase 23 em 2026-12-25. Reiniciar a API de dev
+   (`dotnet run --project src/Tradux.Api --launch-profile http`) para carregar as versões de
+   layout: a instância aberta roda código antigo. A verificação foi feita em instâncias Release
+   próprias (:5221/:5231), que já foram paradas.
+1. Reiniciar a API de dev para carregar o assistente. A instância aberta ainda roda o código
+   anterior, e o coordenador não pôde pará-la; os testes rodaram em Release.
+2. Validar o assistente de ponta a ponta com uma chave real do usuário. Os testes usam um modelo
+   roteirizado, sem rede. Rodar o e2e `golden-path.mjs` com a API reiniciada.
+3. Seguir o plano do conselho em `handoffs/CURRENT.md`: prova de migração com 10 a 20
+   conversores reais.
+4. Pendências herdadas: compose em ambiente com Docker; limpar templates `*-e2e-*` da base
+   de dev (perguntar ao usuário).
 
 ## Decisões tomadas
 
@@ -1323,6 +1336,116 @@ em "Concluído" → Fase 5.
 
 ## Último resultado de testes
 
+2026-12-03, depois do ADR-0031 (template como artefato: modos Runtime/Authoring, carga pelo manifesto,
+dono único), do parâmetro obrigatório com recusa explícita e da validação de origem opcional (`?validateSource=false`):
+- `dotnet build` (com `--artifacts-path artifacts/build`, porque a API local trava as DLLs de `bin/`): sem erros.
+- `dotnet test`: 713/713. Domain 24, Architecture 14, Engine 121, Knowledge 7, Web 1, Xsd 142,
+  Application 313, Api.IntegrationTests 91.
+- `node --test`: 63/63.
+- e2e: a execução completa passou A1–A15, B1–B6 e C1–C3 e esgotou os 580 s no C4, por lentidão da
+  máquina e não por asserção que falhou. `E2E_ONLY=C` separado: GATE OK (C1–C7).
+- 2026-12-04, correção "tela de versões vazia": a edição retomada do navegador perdia a operação (`localDraft.fromStoredDraft`), e o painel pedia `/versions` sem `?operation=` (lista vazia). Agora a operação e o dono voltam, e o painel recarrega as versões ao abrir. `node --test`: 64/64. Conferido no navegador: Itaborai (operação `emissao`) lista a v1.
+
+2026-12-03, depois de "condição por existência da tag e escolha da tag no editor" (ADR-0030 §10):
+- `dotnet build -c Release`: 0 avisos.
+- `dotnet test -c Release`: 699/699. Domain 24, Architecture 14, Engine 121, Knowledge 7, Web 1,
+  Xsd 142, Application 302, Api.IntegrationTests 88.
+- `node --test`: 63/63.
+- Depois, editor enxuto (painel lateral com fechar, área de teste recolhível): `node --test` 63/63 e e2e
+  `golden-path.mjs` GATE OK (A, B e C, incluindo o painel Layouts com a tag escolhida na árvore).
+- Depois, "Parâmetro da requisição" como tipo de valor na regra: `node --test` 63/63, e2e GATE OK.
+- Depois, regra no formato da consulta do ADO (grade de cláusulas): `node --test` 63/63, e2e GATE OK
+  (uma rodada completa falhou no C4, passo que já oscilava antes; C sozinho e a rodada completa seguinte passaram).
+- Depois, correções da regra ADO (extras só no valor principal, "se não vier: tag vazia") e recarga do catálogo antes de testar/publicar: `node --test` 63/63, e2e GATE OK.
+
+Rodada anterior, 2026-12-03, depois de "versões com o mesmo valor declarado: a ordem decide" (ADR-0030 §9):
+- `dotnet build -c Release`: 0 avisos.
+- `dotnet test -c Release`: 693/693. Domain 24, Architecture 14, Engine 117, Knowledge 7, Web 1,
+  Xsd 142, Application 300, Api.IntegrationTests 88.
+- `node --test`: 60/60.
+- Teste real: template `itaborai-nt007-nt009` publicado na base de dev, com origem DPS NT007 e
+  NT009 (XSDs do SDE, mais o bloco opcional `infSde`) e destino Itaboraí. Resultados:
+  - XML com CNPJ numérico → NT007;
+  - XML com CNPJ alfanumérico → NT009;
+  - `versao="1.02"` → `LAYOUT_UNKNOWN`.
+- O e2e no navegador não foi rodado de novo depois dessa mudança. Na rodada anterior, C1–C7
+  passaram.
+
+Anterior:
+
+2026-12-03, Fase 24 depois das correções da revisão independente:
+- `dotnet build -c Release --no-incremental`: 0 avisos, 0 erros.
+- `dotnet test -c Release`: 691/691. Domain 24, Architecture 14, Engine 115 (116 depois do teste de três versões pedido pelo conselho, rodado à parte), Knowledge 7, Web 1,
+  Xsd 142, Application 300, Api.IntegrationTests 88 (MongoDB real via EphemeralMongo).
+  - Novos: `LayoutIdentifierTests` 22, `LayoutVersionTests` 25, `Phase24GateTests` 7.
+- `node --test tests/Tradux.Web.Tests/`: 60/60 (8 em `layouts.test.mjs`).
+- e2e `node tests/Tradux.Web.Tests/e2e/golden-path.mjs` contra API e editor Release com o
+  código novo: GATE OK (A1–A15, B1–B6 e C1–C7, versões de layout).
+
+Anterior:
+
+2026-12-02, tema shadcn/ui neutral no editor (CSS, fontes Geist, logo em `src/Tradux.Web/wwwroot`); `dotnet test tests/Tradux.Web.Tests` 1/1 com o tema final. Antes, com uma versão anterior do restyle (também só CSS): `dotnet build`
+0 erros; `dotnet test` 637/637 (Domain 24, Web 1, Engine 93, Xsd 142, Application 275, Knowledge 7,
+Architecture 14, Api.IntegrationTests 81). Gate no navegador `node tests/Tradux.Web.Tests/e2e/golden-path.mjs`
+OK (A1–A15, B1–B6), rodado contra um `mongod` replica set temporário.
+
+Anterior:
+
+2026-11-27, depois da correção da suíte estrutural para agregações sobre listas: `dotnet build -c Release`
+0 avisos, 0 erros; `dotnet test -c Release` 637/637 (Application 275/275, +1
+`QualityAggregateListTests`). Template de dev `nfse-salvador` v1 publicado: conversor do SDE para
+Salvador (ABRASF, `EnviarLoteRpsEnvio`) portado em regras. 15 cenários (XML real do ERP + 14 do
+checklist do SDE, com dados de teste corrigidos) conferidos campo a campo contra um oráculo em Python
+que reimplementa a lógica do SDE.
+
+Anterior:
+
+2026-11-27, depois de atributos no destino (ADR-0029): `dotnet build -c Release` 0 avisos, 0 erros.
+`dotnet test -c Release`: Domain 24/24, Web 1/1, Engine 93/93 (+6 `DestinationAttributeTests`), Xsd
+142/142, Knowledge 7/7, Application 274/274, Architecture 14/14, Api.IntegrationTests 81/81 (636 no
+total). O teste de tempo `SourceExtensionTests.Many_extensions_under_many_parents_stay_linear`
+falhou uma vez sob carga e passou isolado. Templates de dev publicados por uma segunda instância da
+API (porta 5221, código novo): `dps-senior-webservice` (emissao) v3 e v4, `dps-simpliss` v1. Os
+cenários de `dps-simpliss` comparam o XML inteiro com o esperado.
+
+Anterior:
+
+2026-11-27, depois do assistente (ADR-0028), da busca nas listas e da abertura de templates com
+operação: `dotnet build -c Release` 0 avisos, 0 erros (a build Debug da API ficou travada pela API
+de dev aberta; o código compilou também numa saída separada). `dotnet test -c Release`: Domain
+24/24, Web 1/1, Engine 87/87, Xsd 142/142, Knowledge 7/7, Application 274/274 (+7
+`MappingAssistantServiceTests`), Architecture 14/14, Api.IntegrationTests 81/81 (+1
+`AssistantApiTests`), 630 no total. `node --test tests/Tradux.Web.Tests/*.test.mjs`: 52/52. O e2e
+não rodou nesta etapa: a API de dev aberta roda o código anterior.
+
+Anterior:
+
+2026-11-27, Fase 23 integrada (motor + tabelas de referência + contexto + `WhenEmpty` + correções da
+revisão + editor redesenhado + prontidão que reprova regra incompleta), sem processos concorrentes:
+`dotnet build` 0 avisos, 0 erros. `dotnet test`: Domain 24/24, Web 1/1, Engine 87/87, Xsd 142/142,
+Knowledge 7/7, Application 267/267, Architecture 14/14, Api.IntegrationTests 80/80 (622 no total).
+`node --test tests/Tradux.Web.Tests`: 51/51. e2e `golden-path.mjs`: GATE OK (A1–A15, B1–B6), rodado
+pelo subagente de frontend contra API + editor reais com um MongoDB descartável (antes do ajuste
+final da prontidão, que só altera o texto quando há regra incompleta). Observação: com outro
+processo pesado rodando ao mesmo tempo, `Phase11Performance…2000_per_minute` falhou uma vez por
+contenção de CPU; isolado e na rodada final, passou.
+
+Anterior:
+
+2026-11-26, tabelas de referência da organização + contexto da requisição (ADR-0027; parte de
+Application/Contracts/MongoDb/Api feita por subagente, Engine em edição paralela pelo coordenador).
+`dotnet build` (solução): 0 avisos, 0 erros. `dotnet test` (solução): Domain 24/24, Web 1/1,
+Engine 87/87, Xsd 142/142, Knowledge 7/7, Application 265/265, Architecture 14/14,
+Api.IntegrationTests 78/79 na rodada completa — a falha (`DesignApiTests.Operators_endpoint_lists_the_catalog`)
+era a contagem fixa de 26 operadores, que mudou com os operadores novos do motor; o teste passou a
+comparar com o catálogo e `DesignApiTests` rodou 8/8 em seguida (total 619). Testes novos:
+`ReferenceTableImportTests`, `ReferenceTableServiceTests`, `RequestContextTests` (Application) e
+`ReferenceTableApiTests` (HTTP + MongoDB real: tabela → template com `lookupColumn` → publicar →
+converter → nova versão da tabela → dependente desatualizado → `republish?dryRun=true` →
+`republish` → converter com o valor novo; importação CSV/JSON, isolamento, permissões, arquivamento;
+`?param.cliente=` no `convert`). `DraftDesignServiceTests.Lists_the_26_operators…` virou
+`Lists_every_catalog_operator…` (mesmo motivo da contagem).
+
 2026-11-19, depois da renomeação para Tradux (ADR-0026). `dotnet build`: 0 avisos, 0 erros.
 `dotnet test`: 554/554. A 1ª execução teve 1 falha (`Composite_fixture_zip_gives_the_same_result_as_the_loose_files`):
 o ZIP `docs/schemas/exemplo-composto-pacote.zip` ainda trazia os XSDs com o namespace
@@ -1372,6 +1495,11 @@ Anterior: 2026-11-18, untangle onda 4 (final).
   ~15 execuções seguintes.
 
 ## Dívida técnica aceita
+
+- **Fase 23 (ADR-0027):** o relatório de mudanças do XSD de destino não lista campos usados só
+  dentro de `CollectionMapping.WhenEmpty`; cenário com `now()` sem `now` fixo pode reprovar numa
+  republicação futura; fora do escopo do catálogo: segundo documento de entrada, saída de largura
+  fixa, `random`/`uuid` (não determinísticos).
 
 Fase 22:
 - O motor ainda tem o código de extensões de origem (ADR-0016), só para ler snapshots
@@ -1594,6 +1722,66 @@ planejada):
   a Fase 11 pode trocar reflection por um binder compilado por tipo,
   reaproveitando o mesmo padrão de `System.Linq.Expressions` do resto do
   motor.
+
+## Resultado da revisão independente da Fase 24
+
+Revisão do agente `reviewer` em 2026-12-03. Veredito inicial: gate não cumprido. Corrigido na
+mesma sessão, com testes:
+
+- **B1**: `layout` sem `conditions` dava 500. Agora `LayoutDefinition.Conditions` e
+  `LayoutCondition.Values` nunca são nulos.
+- **B2**: versão alternativa sem `schema`/`mapping`/`layout` dava 500. Agora dá 400.
+- **I1**: duas sondas de texto no mesmo elemento. Hoje todas recebem o texto.
+- **I2**: valor declarado longo demais virava "sem declaração". Agora conta como declarado e
+  desconhecido (`LAYOUT_UNKNOWN`).
+- **I3**: leitura cortada no teto de nós caía no fallback. Agora `LimitReached` dá
+  `LAYOUT_NOT_IDENTIFIED`.
+- **I4**: o índice `referenceTablePins` usa a fixação mais antiga de cada tabela entre as
+  versões de layout.
+- **I5**: o editor mostra "alterações não publicadas" quando muda uma versão de layout, uma
+  condição, a ordem ou o "exigir".
+- **I6**: o rascunho local não guarda resultados de teste das outras versões e avisa quando não
+  cabe no navegador.
+- **M1**: publicar com uma versão sem DE-PARA carregado é recusado com mensagem.
+- **M2**: cenário com `layout` num template sem versões dá `LAYOUT_SCENARIO_UNKNOWN_LAYOUT`.
+- **M3**: só namespace não conta como declaração quando há outras sondas.
+- **M5**: `?layout=` vazio é tratado como ausente.
+- **M7**: `requireLayoutIdentification` é omitido quando falso.
+- **M9**: limpeza de código.
+
+Débito aceito:
+
+- **M4**: o cenário é identificado com o texto convertido para UTF-8, como no resto dos gates.
+- **M6**: logs e métricas não têm a forma de identificação (`inferred`). Hoje ela só aparece na
+  resposta e nos cabeçalhos.
+- **M8**: o GET da versão não traz os pins de tabela das versões alternativas.
+- O teste "sem layouts, hash inalterado" compara com o próprio `Prepare`. A garantia real vem
+  do hash fixo em `SourceXmlInputTests`.
+- Falta teste lendo do MongoDB um documento antigo sem os campos novos (os campos são
+  opcionais no mapeamento).
+- Publicação por camadas não mantém versões de layout (ADR-0030 §8).
+
+## Resultado da revisão independente da Fase 23
+
+Agente `reviewer`, 2026-11-26, só backend (Web fora). Sem bloqueadores. Achados e destino:
+
+1. **Republicação podia sobrescrever publicação concorrente** (lia a versão ativa e publicava
+   relendo-a). Corrigido: `ContentPublicationService`/`LayeredTemplateService.PublishAsync`
+   aceitam `expectedActiveVersion`, repassado pela republicação → `CONCURRENT_CHANGE`
+   (teste `Republish_never_overwrites_a_publication_…`).
+2. **Sem teto da soma das tabelas fixadas** (16 MB do documento MongoDB → 500). Corrigido:
+   `SnapshotPublisher.MaxPinnedReferenceTablesBytes` (8 MiB, JSON UTF-8) reprova no preparo,
+   auditado (`SNAPSHOT_REFERENCE_TABLES_TOO_LARGE`, teste dedicado).
+3. **`WhenEmpty` sem teste ponta a ponta.** Adicionado `CollectionFallbackApiTests` (cadastro
+   pelos gates com cenário de lista vazia + conversão pela API). O relatório de mudanças do XSD
+   de destino (ADR-0017) não olha dentro de `WhenEmpty` — dívida aceita (abaixo).
+4. `lookupColumn` × DE-PARA de mesmo nome: corrigido (`SnapshotCompiler.ReferencedTableNames`
+   não descarta tabela de operador com coluna nomeada).
+5. `addDays`/`addMonths` perdiam a forma da data: corrigido (`SameForm`, com testes).
+6. Compilação exponencial em agregações aninhadas: corrigido (`RuleOperatorDefinition.DeferredArguments`).
+7. Cenário que usa `now()` sem instante fixo: dívida aceita (o editor deve sugerir fixar o instante).
+8. Corrida no arquivamento: aceita (benigna — snapshot autocontido).
+9. Teste de qualidade ignorava `now`: corrigido (`DraftQualityRequest.Now`).
 
 ## Resultado da revisão independente da Fase 21
 

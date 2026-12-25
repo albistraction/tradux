@@ -45,11 +45,13 @@ internal static class TemplateRequests
     /// <summary>Corpo = XML de origem; resultado da conversão, ou o 400 do pedido malformado.</summary>
     public static async Task<(GenerationResult? Result, ProblemHttpResult? Problem)> TransformAsync(
         TemplateKey key, HttpRequest request, XmlGenerationService generation, ILogger logger,
-        int? version, string? versions, string? correlationId, CancellationToken cancellationToken)
+        int? version, string? versions, string? correlationId, CancellationToken cancellationToken, string? layout = null,
+        bool validateSource = true)
     {
         try
         {
             var candidates = ParseVersions(versions);
+            var parameters = QueryParameters(request);
             using var buffer = new MemoryStream();
             await request.Body.CopyToAsync(buffer, cancellationToken);
             if (buffer.Length == 0)
@@ -57,7 +59,7 @@ internal static class TemplateRequests
                 return (null, Bad("Envie o XML de origem no corpo."));
             }
 
-            var result = await generation.TransformAsync(key, buffer.ToArray(), version, candidates, correlationId, cancellationToken);
+            var result = await generation.TransformAsync(key, buffer.ToArray(), version, candidates, correlationId, parameters, cancellationToken, layout, validateSource);
             logger.LogGeneration(key, result, fallback: candidates is not null);
             return (result, null);
         }
@@ -73,11 +75,16 @@ internal static class TemplateRequests
             .Select(v => new TemplateVersionInfo(v.Version, v.ContentHash, v.Status.ToString(), v.PublishedAtUtc))
             .ToList();
 
-    /// <summary>Recusa pelos gates é 422 com o resultado completo (diagnósticos + relatório).</summary>
-    public static Results<Ok<PublicationResult>, UnprocessableEntity<PublicationResult>, ProblemHttpResult> Publication(PublicationResult result) =>
-        result.Success ? TypedResults.Ok(result) : TypedResults.UnprocessableEntity(result);
+    /// <summary>
+    /// Recusa pelos gates é 422 com o resultado completo (diagnósticos + relatório); template de dono
+    /// seed (ADR-0031) é 409 — o conteúdo pode estar certo, quem não pode publicar é este caminho.
+    /// </summary>
+    public static Results<Ok<PublicationResult>, UnprocessableEntity<PublicationResult>, Conflict<PublicationResult>, ProblemHttpResult> Publication(PublicationResult result) =>
+        result.Success ? TypedResults.Ok(result)
+        : result.Diagnostics.Any(d => d.Code == Tradux.Application.Seeding.TemplateOwnership.ManagedBySeedCode) ? TypedResults.Conflict(result)
+        : TypedResults.UnprocessableEntity(result);
 
-    public static async Task<Results<Ok<PublicationResult>, UnprocessableEntity<PublicationResult>, ProblemHttpResult>> PublishContentAsync(
+    public static async Task<Results<Ok<PublicationResult>, UnprocessableEntity<PublicationResult>, Conflict<PublicationResult>, ProblemHttpResult>> PublishContentAsync(
         TemplateKey key, ContentPublicationBody body, ContentPublicationService service, HttpContext http, CancellationToken cancellationToken)
     {
         if (body.Schema is null || body.Mapping is null)
@@ -88,7 +95,7 @@ internal static class TemplateRequests
         SnapshotContent content;
         try
         {
-            content = SnapshotContent.FromUpload(body.Schema, body.Mapping, body.LookupTables, body.SourceSchema);
+            content = SnapshotContent.FromUpload(body.Schema, body.Mapping, body.LookupTables, body.SourceSchema, body.Layout, body.AlternateLayouts, body.RequireLayoutIdentification);
         }
         catch (ArgumentException ex)
         {
@@ -103,6 +110,36 @@ internal static class TemplateRequests
     {
         var result = await service.RollbackAsync(key, body?.Version, http.Principal().Actor, cancellationToken);
         return result.Success ? TypedResults.Ok(result) : TypedResults.Conflict(result);
+    }
+
+    /// <summary>Prefixo dos parâmetros da requisição na query string (<c>?param.municipio=3550308</c>), lidos pelo operador <c>param</c>.</summary>
+    public const string ParameterPrefix = "param.";
+
+    /// <summary>
+    /// Parâmetros da requisição vindos da query (<c>param.&lt;nome&gt;=&lt;valor&gt;</c>); nulo se não houver.
+    /// Nome, quantidade e tamanho são validados pela <c>Application</c> (<see cref="RequestParameters"/>).
+    /// </summary>
+    /// <exception cref="ArgumentException">Parâmetro repetido.</exception>
+    public static IReadOnlyDictionary<string, string>? QueryParameters(HttpRequest request)
+    {
+        Dictionary<string, string>? parameters = null;
+        foreach (var (key, values) in request.Query)
+        {
+            if (!key.StartsWith(ParameterPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (values.Count != 1)
+            {
+                throw new ArgumentException($"Parâmetro '{key}' informado mais de uma vez.");
+            }
+
+            parameters ??= new Dictionary<string, string>(StringComparer.Ordinal);
+            parameters[key[ParameterPrefix.Length..]] = values[0] ?? string.Empty;
+        }
+
+        return parameters;
     }
 
     /// <exception cref="ArgumentException">Lista malformada.</exception>

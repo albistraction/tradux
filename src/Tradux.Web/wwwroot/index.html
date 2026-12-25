@@ -3,77 +3,67 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Tradux — tradutor de XML</title>
+  <title>Tradux</title>
   <link rel="icon" href="favicon.ico" sizes="48x48">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="site.webmanifest">
   <meta name="theme-color" content="#15171C">
-  <link rel="stylesheet" href="css/editor.css">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/app.css">
   <script src="config.js"></script>
+  <script src="js/theme.js"></script>
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
-  <!-- Estrutura: topo, menu lateral e conteúdo. -->
-  <div class="estrutura">
-    <div class="topo-esquerda">
-      <h1>Tradux <span>tradutor de XML</span></h1>
-    </div>
-    <header class="app-header topo">
-      <nav id="nav-actions" class="draft-actions" aria-label="Template"></nav>
-      <div id="status-bar" class="status-bar" aria-live="polite"></div>
-      <div class="credential" role="group" aria-label="Credencial da API">
-        <label for="api-key">Credencial da API</label>
+  <header class="appbar">
+    <a class="brand" href="#/templates" aria-label="Tradux, início">
+      <svg class="brand-wordmark" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 9 751 207"><path fill="currentColor" fill-rule="evenodd" d="M431.58 186.31 L432.34 189.21 L433.35 191.11 L434.72 192.78 L435.95 193.84 L437.80 194.94 L439.83 195.67 L441.42 195.95 L443.58 195.95 L445.17 195.67 L447.20 194.94 L449.05 193.84 L450.28 192.78 L451.65 191.11 L452.66 189.21 L453.29 187.15 L453.49 185.54 L453.50 153.03 L454.57 147.04 L455.00 140.00 L454.57 132.96 L453.50 126.97 L453.49 39.46 L453.17 37.33 L452.44 35.30 L451.34 33.45 L450.28 32.22 L448.61 30.85 L446.71 29.84 L445.17 29.33 L443.04 29.01 L440.89 29.12 L438.79 29.64 L436.84 30.56 L435.52 31.50 L434.00 33.02 L433.06 34.34 L432.34 35.79 L431.71 37.85 L431.50 40.00 L431.50 93.63 L428.26 91.42 L424.61 89.29 L418.19 86.35 L411.47 84.22 L407.33 83.35 L403.14 82.78 L398.91 82.52 L394.68 82.57 L387.67 83.35 L380.81 84.98 L376.81 86.35 L372.92 88.02 L366.74 91.42 L363.25 93.82 L359.94 96.46 L354.90 101.39 L350.49 106.89 L346.79 112.89 L344.93 116.70 L343.36 120.63 L342.08 124.66 L341.10 128.78 L340.16 135.77 L340.07 142.82 L340.43 147.04 L341.10 151.22 L342.08 155.34 L343.36 159.37 L344.93 163.30 L346.79 167.11 L350.49 173.11 L353.05 176.48 L355.86 179.65 L358.89 182.60 L362.12 185.33 L365.55 187.81 L369.16 190.03 L372.92 191.98 L376.81 193.65 L380.81 195.02 L384.90 196.10 L391.86 197.22 L396.09 197.48 L400.32 197.43 L407.33 196.65 L414.19 195.02 L419.50 193.12 L423.35 191.36 L427.06 189.32Z M431.50 150.21 L429.95 154.39 L428.39 157.50 L426.52 160.44 L424.38 163.19 L421.98 165.71 L419.34 167.99 L416.49 169.99 L413.46 171.71 L410.28 173.12 L406.97 174.21 L403.57 174.98 L400.11 175.40 L396.63 175.49 L393.15 175.23 L389.72 174.64 L386.36 173.71 L383.11 172.45 L380.00 170.89 L377.06 169.02 L374.31 166.88 L371.79 164.48 L369.51 161.84 L367.51 158.99 L365.79 155.96 L364.38 152.78 L363.29 149.47 L362.52 146.07 L362.10 142.61 L362.01 139.13 L362.27 135.65 L362.86 132.22 L363.79 128.86 L365.05 125.61 L366.61 122.50 L368.48 119.56 L370.62 116.81 L373.02 114.29 L375.66 112.01 L378.51 110.01 L381.54 108.29 L384.72 106.88 L388.03 105.79 L391.43 105.02 L394.89 104.60 L398.37 104.51 L401.85 104.77 L405.28 105.36 L408.64 106.29 L411.89 107.55 L415.00 109.11 L417.94 110.98 L420.69 113.12 L423.21 115.52 L425.49 118.16 L427.49 121.01 L429.21 124.04 L430.62 127.22 L431.50 129.79Z M80.61 105.88 L83.21 105.16 L85.55 103.84 L87.50 101.98 L88.94 99.70 L89.79 97.15 L89.99 94.46 L89.53 91.81 L88.44 89.34 L87.15 87.61 L85.55 86.16 L83.21 84.84 L81.15 84.21 L79.00 84.00 L62.00 84.00 L62.00 54.00 L61.79 51.85 L61.16 49.79 L59.84 47.45 L58.39 45.85 L56.66 44.56 L54.19 43.47 L51.54 43.01 L49.39 43.12 L47.29 43.64 L45.34 44.56 L43.61 45.85 L41.85 47.89 L40.84 49.79 L40.12 52.39 L40.00 84.00 L29.92 84.05 L27.29 84.64 L24.89 85.85 L22.50 88.02 L20.84 90.79 L20.12 93.39 L20.12 96.61 L20.84 99.21 L22.16 101.55 L24.02 103.50 L26.30 104.94 L27.81 105.53 L29.92 105.95 L40.00 106.00 L40.01 165.63 L40.36 169.68 L41.16 173.40 L42.61 177.44 L44.74 181.47 L47.12 184.77 L50.28 188.06 L53.89 190.85 L57.62 192.97 L61.87 194.63 L65.83 195.57 L70.10 195.99 L81.00 196.00 L83.15 195.79 L84.71 195.36 L87.55 193.84 L89.50 191.98 L91.16 189.21 L91.88 186.61 L91.88 183.39 L91.16 180.79 L89.50 178.02 L87.11 175.85 L85.21 174.84 L82.61 174.12 L70.56 173.99 L67.76 173.40 L65.64 172.23 L64.04 170.71 L62.77 168.65 L62.10 166.32 L62.00 106.00Z M126.16 136.67 L126.65 133.37 L127.46 130.13 L128.92 126.22 L130.42 123.24 L132.20 120.42 L134.26 117.79 L137.17 114.81 L139.75 112.69 L143.97 110.02 L146.99 108.59 L149.34 107.72 L152.55 106.83 L155.84 106.26 L159.17 106.01 L164.54 105.99 L166.67 105.67 L169.66 104.44 L172.15 102.39 L173.44 100.66 L174.36 98.71 L174.88 96.61 L174.99 94.46 L174.67 92.33 L173.94 90.30 L172.84 88.45 L171.39 86.85 L169.66 85.56 L168.21 84.84 L165.08 84.05 L156.02 84.14 L149.21 85.05 L142.56 86.78 L137.18 88.86 L131.33 91.90 L126.00 95.51 L125.88 93.39 L125.53 91.81 L124.94 90.30 L123.84 88.45 L122.78 87.22 L121.11 85.85 L119.70 85.06 L117.67 84.33 L115.54 84.01 L113.92 84.05 L111.81 84.47 L110.30 85.06 L108.45 86.16 L107.22 87.22 L105.30 89.81 L104.33 92.33 L104.00 95.00 L104.01 185.54 L104.21 187.15 L104.84 189.21 L106.50 191.98 L108.02 193.50 L109.34 194.44 L112.33 195.67 L114.46 195.99 L116.61 195.88 L118.71 195.36 L120.66 194.44 L122.39 193.15 L123.84 191.55 L124.94 189.70 L125.67 187.67 L126.00 185.00 L126.00 140.07Z M307.57 132.96 L306.50 126.97 L306.45 93.92 L306.03 91.81 L305.20 89.81 L304.00 88.02 L302.48 86.50 L299.71 84.84 L297.11 84.12 L293.89 84.12 L291.29 84.84 L288.52 86.50 L286.66 88.45 L285.34 90.79 L284.58 93.69 L280.06 90.68 L275.08 88.02 L269.87 85.86 L264.47 84.22 L258.94 83.12 L253.32 82.57 L247.68 82.57 L243.46 82.93 L237.90 83.90 L232.46 85.40 L227.20 87.43 L222.16 89.97 L217.39 92.99 L212.94 96.46 L208.86 100.35 L205.17 104.62 L201.92 109.24 L199.14 114.15 L196.85 119.31 L195.08 124.66 L193.85 130.17 L193.16 135.77 L193.02 141.41 L193.43 147.04 L194.72 153.97 L196.85 160.69 L199.79 167.11 L203.49 173.11 L207.90 178.61 L210.85 181.64 L214.02 184.45 L219.74 188.58 L225.92 191.98 L232.46 194.60 L236.53 195.78 L240.67 196.65 L247.68 197.43 L251.91 197.48 L256.14 197.22 L260.33 196.65 L264.47 195.78 L271.19 193.65 L277.61 190.71 L281.26 188.58 L284.58 186.31 L284.97 188.19 L285.80 190.19 L287.00 191.98 L288.52 193.50 L290.31 194.70 L292.31 195.53 L294.42 195.95 L296.58 195.95 L299.71 195.16 L301.16 194.44 L302.89 193.15 L304.34 191.55 L305.20 190.19 L306.29 187.15 L306.50 185.00 L306.50 153.03 L307.57 147.04 L307.98 141.41 L307.93 137.18Z M283.62 152.78 L282.21 155.96 L280.49 158.99 L278.49 161.84 L276.21 164.48 L273.69 166.88 L270.94 169.02 L268.00 170.89 L264.89 172.45 L261.64 173.71 L258.28 174.64 L254.85 175.23 L251.37 175.49 L247.89 175.40 L244.43 174.98 L241.03 174.21 L237.72 173.12 L234.54 171.71 L231.51 169.99 L228.66 167.99 L226.02 165.71 L223.62 163.19 L221.48 160.44 L219.61 157.50 L218.05 154.39 L216.79 151.14 L215.86 147.78 L215.27 144.35 L215.01 140.87 L215.10 137.39 L215.52 133.93 L216.29 130.53 L217.38 127.22 L218.79 124.04 L220.51 121.01 L222.51 118.16 L224.79 115.52 L227.31 113.12 L230.06 110.98 L233.00 109.11 L236.11 107.55 L239.36 106.29 L242.72 105.36 L246.15 104.77 L249.63 104.51 L253.11 104.60 L256.57 105.02 L259.97 105.79 L263.28 106.88 L266.46 108.29 L269.49 110.01 L272.34 112.01 L274.98 114.29 L277.38 116.81 L279.52 119.56 L281.39 122.50 L282.95 125.61 L284.50 129.79 L284.50 150.21Z M489.25 145.22 L490.13 151.19 L491.34 156.00 L492.37 159.12 L494.26 163.70 L495.74 166.63 L498.29 170.89 L499.86 173.14 L503.69 177.81 L505.60 179.79 L509.27 183.11 L514.11 186.71 L518.37 189.26 L521.30 190.74 L523.82 191.84 L528.49 193.51 L531.66 194.38 L536.52 195.35 L539.78 195.75 L544.73 196.00 L550.76 195.70 L555.66 194.97 L558.87 194.25 L561.51 193.51 L566.18 191.84 L569.19 190.50 L573.56 188.17 L579.00 184.48 L579.33 187.67 L580.30 190.19 L581.85 192.39 L583.89 194.15 L586.29 195.36 L588.92 195.95 L592.15 195.79 L594.70 194.94 L597.39 193.15 L599.15 191.11 L600.36 188.71 L600.99 185.54 L601.00 95.00 L600.79 92.85 L599.94 90.30 L598.15 87.61 L595.66 85.56 L593.19 84.47 L590.00 84.00 L586.81 84.47 L584.34 85.56 L581.85 87.61 L580.06 90.30 L579.33 92.33 L579.01 94.46 L579.00 139.87 L578.83 143.33 L577.98 148.26 L576.41 153.01 L574.98 156.03 L573.27 158.89 L571.28 161.57 L567.83 165.19 L565.25 167.31 L562.48 169.16 L559.54 170.73 L554.87 172.53 L551.63 173.34 L548.33 173.83 L545.00 174.00 L541.67 173.83 L536.74 172.98 L533.55 172.01 L530.46 170.73 L526.11 168.27 L523.43 166.28 L520.96 164.04 L518.72 161.57 L516.73 158.89 L514.27 154.54 L512.99 151.45 L512.02 148.26 L511.17 143.33 L511.00 139.87 L511.00 95.00 L510.79 92.85 L509.70 89.81 L507.78 87.22 L505.19 85.30 L502.15 84.21 L500.00 84.00 L497.85 84.21 L495.79 84.84 L493.89 85.85 L492.22 87.22 L490.85 88.89 L489.84 90.79 L489.21 92.85 L489.00 95.00 L489.00 140.00Z"/><path fill="#2D7DD2" fill-rule="evenodd" d="M622.47 179.50 L621.58 181.46 L621.09 183.56 L621.02 185.72 L621.25 187.32 L621.91 189.38 L622.66 190.81 L623.97 192.52 L625.16 193.62 L626.50 194.53 L628.46 195.42 L630.03 195.82 L632.18 196.00 L633.79 195.85 L635.87 195.29 L637.81 194.34 L639.12 193.39 L640.27 192.25 L641.53 190.50 L667.51 145.50 L668.41 143.50 L668.90 141.37 L668.98 139.73 L668.81 138.09 L668.41 136.50 L667.77 134.98 L641.24 89.04 L639.52 86.97 L637.81 85.66 L635.36 84.53 L633.26 84.07 L631.10 84.04 L628.46 84.58 L626.04 85.76 L623.97 87.48 L622.39 89.66 L621.37 92.15 L621.00 94.82 L621.29 97.50 L622.47 100.50 L645.28 140.00Z M684.19 134.98 L683.39 137.02 L682.98 139.73 L683.26 142.45 L683.95 144.52 L711.02 191.41 L712.44 193.03 L714.15 194.34 L716.09 195.29 L718.17 195.85 L720.32 195.99 L722.46 195.71 L724.50 195.02 L726.37 193.94 L728.69 191.70 L729.83 189.87 L730.43 188.36 L730.96 185.18 L730.87 183.56 L730.38 181.46 L729.49 179.50 L706.68 140.00 L730.19 99.04 L730.92 95.90 L730.71 92.68 L729.58 89.66 L728.69 88.30 L727.21 86.73 L725.46 85.47 L723.50 84.58 L721.40 84.09 L719.24 84.02 L717.11 84.37 L715.10 85.13 L713.27 86.27 L711.69 87.75 L710.44 89.50Z"/></svg>
+    </a>
+    <nav id="appnav" class="appnav" aria-label="Seções"></nav>
+    <span class="spacer"></span>
+    <div id="account" class="account"></div>
+  </header>
+
+  <div id="app-main" class="view-host">
+    <!-- Conexão: aparece sem credencial ou ao trocar a credencial. -->
+    <section id="connect-view" class="connect" aria-labelledby="connect-title" hidden>
+      <h1 id="connect-title">Conectar ao serviço</h1>
+      <p class="hint">Informe a credencial da API da sua organização. Ela fica só nesta aba do navegador e não é gravada.</p>
+      <div class="row" role="group" aria-label="Credencial da API">
+        <label class="visually-hidden" for="api-key">Credencial da API</label>
         <input type="password" id="api-key" autocomplete="off" spellcheck="false" placeholder="tradux_…">
-        <button type="button" id="btn-connect">Conectar</button>
+        <button type="button" id="btn-connect" class="primary">Conectar</button>
       </div>
-    </header>
+      <p id="connect-error" class="banner error" role="alert" hidden></p>
+    </section>
 
-    <!-- Tela inicial: templates do serviço (versionados por ele) e criação de um novo DE-PARA. -->
-    <main id="home-view" class="home conteudo-inteiro" aria-labelledby="home-title"></main>
+    <main id="home-view" class="view" aria-labelledby="home-title"></main>
 
-    <aside id="editor-menu" class="column left menu-lateral" aria-label="Schemas" hidden>
-      <section class="painel-menu">
-        <h2>1. XSD de origem</h2>
-        <div id="source-schema-panel" class="painel-menu-conteudo"></div>
-      </section>
-      <section class="painel-menu">
-        <h2>2. XSD de destino</h2>
-        <div id="schema-panel" class="painel-menu-conteudo"></div>
-      </section>
-      <section class="painel-menu grow">
-        <h2>Campos de origem</h2>
-        <div id="source-panel" class="painel-menu-conteudo scroll"></div>
-      </section>
-      <section class="painel-menu">
-        <h2>Tabelas DE-PARA</h2>
-        <div id="tables-panel" class="painel-menu-conteudo"></div>
-      </section>
-    </aside>
+    <main id="tables-view" class="view" aria-label="Tabelas de referência" hidden></main>
 
-    <main id="editor-view" class="layout conteudo" hidden>
-      <section class="column center card" aria-labelledby="dest-title">
-        <h2 id="dest-title">3. DE-PARA: campos de destino</h2>
-        <p class="hint">Arraste um campo de origem para um campo de destino, ou selecione o destino e clique na origem.</p>
-        <div id="changes-panel"></div>
-        <div id="destination-panel" class="scroll"></div>
-      </section>
-
-      <section class="column right card" aria-labelledby="rule-title">
-        <h2 id="rule-title">Regra</h2>
-        <div id="rule-panel" class="scroll"></div>
-      </section>
-
-      <section class="bottom card" aria-labelledby="test-title">
-        <h2 id="test-title">4. Testar</h2>
-        <div id="test-panel"></div>
-      </section>
-
-      <section class="publish card" aria-labelledby="publish-title">
-        <h2 id="publish-title">5. Publicar</h2>
-        <div id="publish-panel"></div>
-      </section>
+    <main id="editor-view" class="view editor" aria-label="Editor de DE-PARA" hidden>
+      <header id="tpl-header" class="tpl-header"></header>
+      <div id="notice-bar" class="notice-bar"></div>
+      <section id="setup-view" class="setup" aria-label="Layouts de entrada e saída"></section>
+      <div id="workspace" class="workspace">
+        <section id="source-pane" class="pane pane-source" aria-label="Origem"></section>
+        <div class="splitter" id="split-source" role="separator" aria-orientation="vertical" aria-label="Largura da origem" tabindex="0"></div>
+        <section id="dest-pane" class="pane pane-dest" aria-label="Destino"></section>
+        <div class="splitter rule-split" id="split-rule" role="separator" aria-orientation="vertical" aria-label="Largura da regra" tabindex="0"></div>
+        <section id="rule-pane" class="pane pane-rule" aria-labelledby="rule-title">
+          <div class="pane-head"><h2 id="rule-title">Regra</h2></div>
+          <div id="rule-panel" class="pane-body"></div>
+        </section>
+      </div>
+      <div class="splitter-h" id="split-test" role="separator" aria-orientation="horizontal" aria-label="Altura do teste" tabindex="0"></div>
+      <section id="test-area" class="test-area" aria-label="Teste"></section>
+      <p class="narrow-note hint">O mapeamento precisa de uma tela com pelo menos 1024 px de largura. Templates, versões e tabelas de referência funcionam nesta tela.</p>
+      <aside id="side-panel" class="side-panel" aria-label="Publicar e versões" hidden></aside>
     </main>
   </div>
+
+  <div id="toasts" aria-live="polite"></div>
 </body>
 </html>

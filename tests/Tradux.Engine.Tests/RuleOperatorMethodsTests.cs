@@ -262,7 +262,7 @@ public class RuleOperatorMetadataTests
     {
         var described = RuleOperatorCatalog.CreateDefault().Describe();
 
-        Assert.Equal(26, described.Count); // 24 da seção 13 + ifElse e truncate (Fase 21)
+        Assert.Equal(RuleOperatorMetadata.BuiltIn.Count, described.Count);
         foreach (var (definition, metadata) in described)
         {
             Assert.NotEqual("Customizado", metadata.Category);

@@ -13,6 +13,17 @@ public sealed record SchemaFileUpload(string Name, string ContentBase64);
 /// <summary>Conjunto de XSDs (destino ou origem): arquivos, ponto de entrada e (opcional) elemento raiz.</summary>
 public sealed record SchemaUpload(IReadOnlyList<SchemaFileUpload> Files, string EntryPoint, string? RootElementName = null);
 
+/// <summary>
+/// Versão de layout alternativa de um template (ADR-0030), na forma em que o editor envia e lê:
+/// XSD de destino, XSD de origem, DE-PARA, tabelas DE-PARA e a identidade da versão (rótulos e condições).
+/// </summary>
+public sealed record LayoutVariantUpload(
+    SchemaUpload Schema,
+    MappingTemplate Mapping,
+    Tradux.Domain.Layouts.LayoutDefinition Layout,
+    SchemaUpload? SourceSchema = null,
+    IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? LookupTables = null);
+
 [JsonConverter(typeof(JsonStringEnumConverter<DestinationNodeKind>))]
 public enum DestinationNodeKind
 {
@@ -66,7 +77,8 @@ public sealed record OperatorInfo(
     int? MaxArguments,
     string Result,
     bool RepeatsLastParameter,
-    IReadOnlyList<OperatorParameterInfo> Parameters);
+    IReadOnlyList<OperatorParameterInfo> Parameters,
+    int RepeatGroupSize = 1);
 
 /// <summary>
 /// Pedido de teste de rascunho: schema + mapeamento montado no editor + a
@@ -86,6 +98,12 @@ public sealed record DraftTestRequest(SchemaUpload Schema, MappingTemplate Mappi
 
     /// <summary>XML de entrada no formato do XSD de origem; quando informado, <c>Data</c> é ignorado.</summary>
     public string? SourceXml { get; init; }
+
+    /// <summary>Parâmetros da requisição (operador <c>param</c>); a API também aceita <c>?param.nome=valor</c>, que prevalece.</summary>
+    public IReadOnlyDictionary<string, string>? Parameters { get; init; }
+
+    /// <summary>Instante fixo da geração (operador <c>now</c>); nulo = relógio do serviço.</summary>
+    public DateTimeOffset? Now { get; init; }
 }
 
 /// <summary>
@@ -130,6 +148,12 @@ public sealed record DraftQualityRequest(SchemaUpload Schema, MappingTemplate Ma
 {
     public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> LookupTables { get; init; } =
         new Dictionary<string, IReadOnlyDictionary<string, string>>();
+
+    /// <summary>Parâmetros da requisição usados nos casos sintéticos (operador <c>param</c>).</summary>
+    public IReadOnlyDictionary<string, string>? Parameters { get; init; }
+
+    /// <summary>Instante fixo dos casos sintéticos (operador <c>now</c>); nulo = relógio do serviço.</summary>
+    public DateTimeOffset? Now { get; init; }
 }
 
 /// <summary>

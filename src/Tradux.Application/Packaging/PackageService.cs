@@ -152,6 +152,7 @@ public sealed class PackageService
         {
             (manifest, entries) = PackageArchive.Read(package);
             content = CanonicalJson.Deserialize<SnapshotContent>(entries[PackagePaths.SnapshotContent]);
+            content = content with { ReferenceTables = content.ReferenceTables ?? new Dictionary<string, PinnedReferenceTable>(StringComparer.Ordinal) };
             scenarios = CanonicalJson.Deserialize<List<FunctionalScenario>>(entries[PackagePaths.Scenarios]);
             snapshotManifest = entries.TryGetValue(PackagePaths.SnapshotManifest, out var m) ? CanonicalJson.Deserialize<SnapshotManifest>(m) : null;
             policy = entries.TryGetValue(PackagePaths.Binding, out var b) ? CanonicalJson.Deserialize<BindingEntry>(b).Policy : UpdatePolicy.Manual;
@@ -260,8 +261,9 @@ public sealed class PackageService
 
             try
             {
+                // Tabelas de referência: as fixadas no snapshot de origem (ADR-0027), não as vigentes aqui.
                 var resolved = _layered.Resolve(chain);
-                if (_content.Prepare(resolved.Content, out _) is not { } resolvedCandidate)
+                if (_content.Prepare(resolved.Content with { ReferenceTables = content.ReferenceTables }, out _) is not { } resolvedCandidate)
                 {
                     return await FailAsync(target, actor, LayerIntegrityCode, "As camadas do pacote não formam uma cadeia válida (o conteúdo resolvido não compila).", cancellationToken).ConfigureAwait(false);
                 }
@@ -287,7 +289,8 @@ public sealed class PackageService
                 }
             }
 
-            publication = await _layered.BindAndPublishAsync(target, snapshotManifest.Layers[^1].Ref, policy, scenarios, actor, cancellationToken).ConfigureAwait(false);
+            publication = await _layered.BindAndPublishAsync(
+                target, snapshotManifest.Layers[^1].Ref, policy, scenarios, actor, content.ReferenceTables, cancellationToken).ConfigureAwait(false);
         }
         else
         {

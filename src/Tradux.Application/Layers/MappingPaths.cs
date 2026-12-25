@@ -35,7 +35,7 @@ public static class MappingPaths
         foreach (var collection in template.Collections)
         {
             var path = $"{prefix}/{collection.DestinationElementName}";
-            entries[path] = MappingEntry.ForEach(new CollectionEntry(collection.SourceCollectionPath, collection.Filter, collection.OrderByKey, collection.SingleObjectAsItem));
+            entries[path] = MappingEntry.ForEach(new CollectionEntry(collection.SourceCollectionPath, collection.Filter, collection.OrderByKey, collection.SingleObjectAsItem, collection.WhenEmpty));
             Visit(collection.ItemContent, path, entries);
         }
     }
@@ -97,6 +97,7 @@ public static class MappingPaths
                         Filter = collection.Filter,
                         OrderByKey = collection.OrderByKey,
                         SingleObjectAsItem = collection.SingleObjectAsItem,
+                        WhenEmpty = collection.WhenEmpty,
                         ItemContent = BuildContent(child, entries, active: true),
                     });
                 }

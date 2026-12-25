@@ -100,6 +100,9 @@ public sealed class SourceCollection(string path, SourceScope root) : SourceUsag
 
     /// <summary>O mapeamento aceita objeto único no lugar da lista (<see cref="CollectionMapping.SingleObjectAsItem"/>).</summary>
     public bool SingleObjectAsItem { get; set; }
+
+    /// <summary>Lista de valores simples (sub-regra por item lê <c>$value</c>, ADR-0027): itens são texto, não objetos.</summary>
+    public bool ValueItems { get; set; }
 }
 
 /// <summary>Campos e coleções de um escopo (raiz ou item de coleção).</summary>
@@ -241,6 +244,12 @@ public static class SourceProfiler
                             Visit(collectionMapping.Filter, collection.Item, predicate: true, feedsRequired: false, new BranchUse(branch, Conditional: true));
                             Visit(collectionMapping.OrderByKey, collection.Item, predicate: true, feedsRequired: false, new BranchUse(branch, Conditional: true));
                             Walk(complex.Content, collectionMapping.ItemContent, path, required: true, collection.Item, branch, outer: branch.Count);
+                            if (collectionMapping.WhenEmpty is { } whenEmpty)
+                            {
+                                // Lista vazia é válida (vira o item de reserva, lido do escopo em volta).
+                                collection.MinOccurs = 0;
+                                Walk(complex.Content, whenEmpty, path, required: false, scope, branch, outer: branch.Count);
+                            }
                         }
 
                         break;
@@ -328,9 +337,36 @@ public static class SourceProfiler
                 {
                     operators.TryGetValue(op.OperatorName, out var metadata);
                     var table = LookupTable(metadata, op);
+                    SourceCollection? list = null; // lista do último argumento "Collection" (agregações, ADR-0027)
                     for (var i = 0; i < op.Arguments.Count; i++)
                     {
                         var argument = op.Arguments[i];
+                        var argumentKind = Kind(metadata, i);
+                        if (argumentKind == RuleArgumentKind.Collection && argument is FieldReferenceNode listReference && !IsSynthetic(listReference))
+                        {
+                            // Argumento de lista: a entrada sintética precisa de uma lista (pode faltar: lista ausente = vazia).
+                            list = (listReference.Scope == FieldScope.Root ? scope.Root ?? scope : scope).Collection(listReference.Path);
+                            list.MinOccurs = 0;
+                            list.FeedsRequired |= feedsRequired;
+                            list.Usages.Add(branch);
+                            continue;
+                        }
+
+                        if (argumentKind == RuleArgumentKind.ItemRule && list is not null)
+                        {
+                            // Sub-regra por item: os caminhos são do item da lista.
+                            if (argument is FieldReferenceNode { Scope: FieldScope.Current, Path: "$value" })
+                            {
+                                list.ValueItems = true;
+                            }
+                            else
+                            {
+                                Visit(argument, list.Item, predicate, feedsRequired, branch);
+                            }
+
+                            continue;
+                        }
+
                         if (argument is FieldReferenceNode reference && !IsSynthetic(reference))
                         {
                             var field = scope.Field(reference.Path, reference.Scope);

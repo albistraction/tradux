@@ -10,8 +10,9 @@ public sealed class DestinationSchema
     public required string RootElementName { get; init; }
     public string? TargetNamespace { get; init; }
 
-    /// <summary>Conteúdo do elemento raiz (sequence/choice/all, possivelmente aninhados).</summary>
+    /// <summary>
+    /// Conteúdo do elemento raiz (sequence/choice/all, possivelmente aninhados). Os atributos
+    /// do raiz são os primeiros itens, com nome "@atributo" (ADR-0029).
+    /// </summary>
     public required SchemaParticle RootContent { get; init; }
-
-    public required IReadOnlyList<SchemaAttribute> Attributes { get; init; }
 }

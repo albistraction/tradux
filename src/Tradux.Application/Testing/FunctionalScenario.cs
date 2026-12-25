@@ -20,6 +20,21 @@ public sealed record FunctionalScenario(
 
     // Cenário só com XML chega sem "data": vira {} (JsonElement vazio não serializa).
     public JsonElement Data { get; init; } = Data.ValueKind == JsonValueKind.Undefined ? EmptyObject : Data;
+
+    /// <summary>Parâmetros fixos da requisição (operador <c>param</c>); nulo = nenhum. Fora do JSON quando nulo (cenários antigos não mudam).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? Parameters { get; init; }
+
+    /// <summary>Instante fixo da geração (operador <c>now</c>), para o XML esperado ser determinístico; nulo = relógio do serviço.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? Now { get; init; }
+
+    /// <summary>
+    /// Versão de layout de origem que o cenário exercita (ADR-0030); nulo = a principal. Com
+    /// condições de identificação, o XML do cenário precisa ser identificado como essa versão.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Layout { get; init; }
 }
 
 [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<AssertionKind>))]

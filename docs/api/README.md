@@ -13,7 +13,7 @@ da credencial; a operação é `default` (ou `?operation=`).
 |---|---|---|
 | `GET /v1/templates` | `template.read` | Templates com a versão ativa. |
 | `PUT /v1/templates/{nome}` | `template.publish` | Cadastra a próxima versão. 200 = `snapshotVersion` ativa; 422 = gates recusaram (a ativa não muda); 400 = nome inválido; 413 = corpo acima de `Tradux:Design:MaxRequestBytes` (padrão 28 MiB). |
-| `POST /v1/templates/{nome}/convert` | `template.use` | Corpo: XML de origem. 200 = XML de destino (`application/xml`, cabeçalhos `X-Template-Version`, `X-Correlation-Id`); 422 = XML fora do XSD de origem ou regra que falhou (JSON com `diagnostics`); 404 = sem versão. Query: `version`, `versions` (fallback, ex. `3,2`), `correlationId`, `format=json`. Corpo até `Tradux:Generation:MaxRequestBytes` (padrão 1 MiB; 413 acima). |
+| `POST /v1/templates/{nome}/convert` | `template.use` | Corpo: XML de origem. 200 = XML de destino (`application/xml`, cabeçalhos `X-Template-Version`, `X-Correlation-Id` e, com versões de layout, `X-Source-Layout`, `X-Target-Layout`, `X-Layout-Identification`); 422 = XML fora do XSD de origem ou regra que falhou (JSON com `diagnostics`); 404 = sem versão. Query: `version`, `versions` (fallback, ex. `3,2`), `layout` (força a versão de layout), `correlationId`, `format=json`, `param.<nome>=<valor>` (parâmetros da requisição, ver abaixo). Corpo até `Tradux:Generation:MaxRequestBytes` (padrão 1 MiB; 413 acima). |
 | `GET /v1/templates/{nome}/versions` | `template.read` | Histórico (mais nova primeiro). |
 | `GET /v1/templates/{nome}/versions/{v}` | `template.read` | Conteúdo da versão (XSDs, mapeamento, tabelas, cenários) — o que o editor abre. |
 | `POST /v1/templates/{nome}/rollback` | `template.publish` | Corpo `{ "version": n }` (omitido = anterior à ativa). 200 / 409. |
@@ -43,10 +43,121 @@ Content-Type: application/xml
 Versões são snapshots imutáveis no MongoDB; publicar/reativar vale na hora na instância que
 atendeu e, nas outras, pelo Change Stream (ADR-0005). A assinatura XML fica com quem chama.
 
+### Versões de layout (ADR-0030)
+
+Um template pode aceitar várias versões do layout de origem (ex.: 1.01 e 1.04). Cada versão tem
+XSD de origem, DE-PARA e XSD de destino próprios. O corpo do `PUT` ganha:
+
+```json
+{
+  "schema": { … }, "sourceSchema": { … }, "mapping": { … },
+  "layout": { "sourceLayout": "1.04", "targetLayout": "1.04",
+              "conditions": [{ "path": "/*/@versao", "values": ["1.04"] }] },
+  "alternateLayouts": [{
+    "schema": { … }, "sourceSchema": { … }, "mapping": { … }, "lookupTables": { … },
+    "layout": { "sourceLayout": "1.01", "targetLayout": "1.01",
+                "conditions": [{ "path": "/*/@versao", "values": ["1.01"] }] }
+  }],
+  "requireLayoutIdentification": false,
+  "scenarios": [{ "name": "…", "layout": "1.01", "sourceXml": "…", "expectedXml": "…" }]
+}
+```
+
+- **Condições**: `path` começa na raiz. Cada passo é o nome local de um elemento ou `*`, de 1 a 8
+  passos. Para ler um atributo ou o namespace, termine em `@nome` ou `#namespace`; sem isso, lê o
+  texto do elemento. Exemplos: `/*/@versao`, `/DPS/infDPS/@versao`, `/*/Cabecalho/Versao`,
+  `/*/#namespace`. Os valores de uma condição valem em OU, as condições de uma versão em E. Até 8
+  condições por versão, 16 valores por condição e 8 versões por template.
+  Com `"match": "present"` (e `values` vazio), a condição só exige que a tag ou o atributo exista
+  no XML, com qualquer conteúdo (ex.: `{ "path": "/DPS/infDPS/gNovo", "values": [], "match": "present" }`).
+  Sem `match`, compara o valor.
+- **Escolha na conversão**:
+  - `?layout=<rótulo>` → só essa versão. Rótulo inexistente → 422 `LAYOUT_NOT_FOUND`.
+  - XML que declara a versão → só as versões cujas condições ele atende, na ordem do template.
+    Com uma versão só, ela é usada (`identified`). Duas versões podem aceitar o mesmo valor (ex.:
+    NT007 e NT009 com `versao="1.01"`): vence a primeira que valida (`inferred`).
+  - Valor declarado que nenhuma versão aceita → 422 `LAYOUT_UNKNOWN`.
+  - XML sem valor declarado → as versões na ordem, a principal primeiro. Vence a primeira que
+    valida (`inferred`). Com `requireLayoutIdentification`, dá 422 `LAYOUT_NOT_IDENTIFIED`.
+  - Entrada JSON (`…/xml`) → a principal.
+- **Resposta**: `…/convert` devolve `X-Source-Layout`, `X-Target-Layout` e
+  `X-Layout-Identification` (`identified` | `inferred` | `requested` | `default`). O JSON
+  (`format=json`, `…/xml`, `…/transform`) traz `sourceLayout`, `targetLayout` e
+  `layoutIdentification`, e cada tentativa (`versionsAttempted`) traz `sourceLayout`/`targetLayout`.
+  Template sem versões de layout não devolve nenhum desses campos.
+- **Publicação**:
+  - Cada versão passa pelos gates com os próprios cenários. Cenário sem `layout` é da principal.
+  - A versão de cada cenário precisa estar entre as que aceitam o XML dele
+    (`LAYOUT_SCENARIO_MISMATCH`).
+  - Configuração inválida dá `LAYOUT_CONFIGURATION_INVALID`: rótulo repetido, versão sem
+    condição quando há várias.
+  - `?versions=` (fallback entre versões do template) continua valendo. Cada versão do template
+    escolhe a própria versão de layout.
+- **Camadas**: a publicação por camadas sobre uma versão ativa com versões de layout é recusada
+  (`LAYOUT_LAYERS_UNSUPPORTED`).
+
 Limites de corpo (por rota, ADR-0025 §8): as rotas que recebem XSD em Base64 — `/v1/design/*`,
 `PUT /v1/templates/{nome}`, `…/publications`, `…/schema-changes` e `POST …/layers` — usam
 `Tradux:Design:MaxRequestBytes`; `…/xml`, `…/transform` e `…/convert`, `Tradux:Generation:MaxRequestBytes`;
 `POST …/packages`, 40 MiB. Acima do limite: `413` (`application/problem+json`).
+
+### Tabelas de referência (ADR-0027)
+
+Dados estáticos que as regras consultam (listas de códigos, códigos IBGE, tabelas com vários
+atributos) ficam em tabelas da organização, versionadas, em vez de conversores escritos à mão.
+A primeira coluna é a chave (única). As regras usam `lookup(chave, "tabela"[, padrão])` (2ª coluna),
+`lookupColumn(chave, "tabela", "coluna"[, padrão])` e `inTable(chave, "tabela")`.
+
+| Rota | Permissão | O que faz |
+|---|---|---|
+| `GET /v1/reference-tables` | `template.read` | Tabelas da organização (versão vigente, sem linhas). |
+| `GET /v1/reference-tables/{nome}` | `template.read` | Vigente (ou `?version=N`) com linhas; `dependents`/`outdatedDependents` = templates ativos que fixam a tabela e quantos estão numa versão anterior. 404 = não existe nesta organização. |
+| `GET /v1/reference-tables/{nome}/versions` | `template.read` | Histórico (mais nova primeiro). |
+| `PUT /v1/reference-tables/{nome}` | `template.edit` | Corpo `{"columns":["codigo","descricao"],"rows":[["01.02","Consultoria"]]}` — tabela inteira, nova versão; idêntica à vigente = `created: false`. 400 = inválida (chave vazia/repetida, linha com nº de valores errado, limites). |
+| `POST /v1/reference-tables/{nome}/import` | `template.edit` | `text/csv` (UTF-8, cabeçalho = colunas, `?delimiter=;` ou `,` — padrão: detecta; aspas com `""`; célula vazia = nulo) ou `application/json` (mesma forma do `PUT`; números viram o texto exato). |
+| `DELETE /v1/reference-tables/{nome}` | `template.edit` | Arquiva. 204; 409 (com `usedBy`) enquanto algum template ativo a fixa; versões antigas continuam legíveis por número. |
+| `POST /v1/reference-tables/{nome}/republish` | `template.publish` | Republica, pelos gates normais, os templates que fixam versão anterior: por template `republished` / `failed` (com `diagnostics`; a ativa não muda) / `up-to-date`. `?dryRun=true` só avalia (`would-republish` / `would-fail`), nada grava. |
+
+Na publicação (e no teste de rascunho) cada tabela usada é fixada no snapshot na versão vigente;
+o snapshot fica autocontido (conversão nunca lê a coleção de tabelas; o pacote leva as tabelas
+fixadas). Trocar a tabela não muda nenhum template até republicar. `GET …/templates/{nome}/versions/{v}`
+traz `referenceTables` (nome → versão/hash). Limites em `Tradux:ReferenceTables` (`MaxBytes` 4 MiB,
+`MaxRows` 50 000, `MaxColumns` 50, `MaxCellLength` 4 000; 413 acima de `MaxBytes`).
+
+### Parâmetros e instante da requisição
+
+`?param.<nome>=<valor>` em `…/convert`, `…/xml`, `…/transform` e `/v1/design/test` (este também
+aceita `parameters` no corpo; a query prevalece) chega ao operador `param(nome[, padrão])`. Nomes
+`[A-Za-z0-9_]{1,64}`, até `Tradux:Generation:Limits:MaxParameters` (32) parâmetros de até
+`MaxParameterLength` (1 024) caracteres; fora disso, 400. O operador `now([fuso])` lê o instante da
+geração, fixado pelo serviço. Cenários funcionais podem fixar `parameters` e `now` (o XML esperado
+continua determinístico); sem `now`, vale o relógio. As chaves `$params`/`$now` da entrada são
+descartadas — o contexto sempre vem da requisição.
+
+### Assistente de mapeamento com o Claude (ADR-0028)
+
+- `GET /v1/design/assistant` devolve `{ available }`.
+- `POST /v1/design/assistant` recebe a chave da API da Anthropic **do usuário** no cabeçalho
+  `X-Anthropic-Api-Key`. A chave é usada só naquela chamada: não é gravada nem logada.
+- As duas rotas exigem `assistant.use` (papéis `editor` e `admin`).
+- Corpo:
+  - `schema`, `sourceSchema` e `mapping` (obrigatórios);
+  - `mode`: `pending` (padrão), `field` (com `targetPath`) ou `ask` (com `instruction`, até
+    4.000 caracteres);
+  - `lookupTables`, `parameters` e `now`;
+  - `sampleXml` e `expectedXml`, só se o autor optar por enviá-los à Anthropic.
+- Resposta 200:
+  - `message`;
+  - `proposals`: `targetPath`, `kind` (`value` | `repeat`), `value` (regra), `sourceListPath`,
+    `explanation`;
+  - `rejected`: tentativas recusadas pela validação, com o motivo;
+  - `proposedMapping`: o mapeamento atual com as propostas aplicadas;
+  - `test`: só com XML de exemplo;
+  - `usage`: tokens e chamadas;
+  - `truncated`.
+- Nada é gravado: o editor aplica o que o autor escolher.
+- Erros: 400 para pedido incompleto; 422 para chave recusada, limite de uso ou indisponibilidade
+  da Anthropic, com a explicação no `detail`; 503 quando `Assistant:Enabled=false`.
 
 Campos que saíram do JSON (2026-11-17, nenhum cliente os usava): `sourceExtensions` no teste de
 rascunho, `extension` nos nós de `SourceFieldTree`, `passedCount`/`failedCount` no relatório de
@@ -749,3 +860,43 @@ Decisões nos ADR-0018 e ADR-0019.
   neste formato (ver ADR-0024).
 - CLI: `tradux-codegen --format erp --out <pasta> [--prefix P] [--input-namespace N] [--input-root C] [--input-model] [--check]`.
 - SDK: `TraduxRuntime.GenerateErpConverterAsync`.
+
+## Template como artefato: modos, manifesto de deploy e dono (ADR-0031)
+
+- `Tradux:Mode`:
+  - `Authoring` (padrão) mapeia todas as rotas;
+  - `Runtime` mapeia só `GET /v1/templates`, `POST /v1/templates/{nome}/convert`,
+    `GET /v1/templates/{nome}/versions[/{v}]`, as rotas `…/operations/{op}/xml|transform|versions` e
+    `/health/*`. As demais rotas não existem nesse modo (404).
+- `Tradux:Seed:Manifest`: caminho do `templates.json`
+  (`{ "templates": [ { "pacote", "organizacao", "template"?, "operacao"?, "assumir"? } ] }`). Os
+  pacotes são carregados ao subir, pelos gates. `/health/ready` só responde 200 depois da carga.
+- `GET /v1/templates/{nome}/versions/{v}/package` (`template.export`, só em Authoring): baixa o
+  pacote `.traduxpkg` da versão.
+- `PUT /v1/templates/{nome}/owner` (`template.publish`, só em Authoring): corpo
+  `{ "owner": "api" | "seed" }`, responde 204 e é auditado.
+- `GET /v1/templates/{nome}/versions/{v}`: traz `owner` (`api` ou `seed`).
+- **Template de dono `seed`:** `PUT /v1/templates/{nome}`, `POST …/rollback`, a importação de
+  pacote e as publicações por camadas respondem **409** com `TEMPLATE_MANAGED_BY_SEED`.
+- **Códigos da carga:**
+  - `SEED_MANIFEST_INVALID`;
+  - `SEED_PACKAGE_NOT_FOUND`;
+  - `SEED_PACKAGE_INVALID`;
+  - `SEED_DUPLICATE_TEMPLATE`;
+  - `SEED_TEMPLATE_OWNED_BY_API`;
+  - além dos códigos dos gates.
+
+## Validação do XSD de origem opcional na conversão
+
+- `POST /v1/templates/{nome}/convert?validateSource=false` e
+  `POST …/operations/{op}/transform?validateSource=false` servem para quando o sistema de quem
+  chama já valida o XML pelo XSD de origem antes de enviar. Nesse caso o motor não valida a
+  entrada de novo.
+- **Padrão:** `true` (valida).
+- **O que vale mesmo com `false`:**
+  - o XML precisa ser bem formado, ter a raiz do contrato e respeitar os limites (DTD/XXE
+    continuam proibidos);
+  - o XML gerado é **sempre** validado pelo XSD de destino. Entrada fora do contrato que gere
+    saída inválida reprova com o erro do destino, nunca sai XML inválido.
+- Os gates de publicação, os cenários e o teste do editor sempre validam a origem.
+

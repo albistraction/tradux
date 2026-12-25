@@ -29,7 +29,7 @@ public class XsdSchemaImporterTests
         };
 
         Assert.Equal(ParticleKind.Sequence, imported.Schema.RootContent.Kind);
-        Assert.Equal(expectedOrder, imported.Schema.RootScalars().Select(e => e.Name));
+        Assert.Equal(expectedOrder, imported.Schema.RootScalars().Where(e => !e.IsAttribute).Select(e => e.Name));
     }
 
     [Fact]
@@ -85,9 +85,10 @@ public class XsdSchemaImporterTests
     {
         var imported = XsdFiles.Import(FixturePath);
 
-        var versao = imported.Schema.Attributes.Single(a => a.Name == "versao");
+        var versao = imported.Schema.RootContent.Items.OfType<ScalarElementItem>().Single(i => i.Element.Name == "@versao").Element;
 
-        Assert.Equal("1.00", versao.FixedValue);
+        Assert.Equal("1.00", versao.DefaultValue);
+        Assert.True(versao.Cardinality.IsRequired);
     }
 
     [Fact]
@@ -95,9 +96,10 @@ public class XsdSchemaImporterTests
     {
         var imported = XsdFiles.Import(FixturePath);
 
-        var id = imported.Schema.Attributes.Single(a => a.Name == "id");
+        var id = imported.Schema.RootContent.Items.OfType<ScalarElementItem>().Single(i => i.Element.Name == "@id").Element;
 
-        Assert.Null(id.FixedValue);
+        Assert.Null(id.DefaultValue);
+        Assert.True(id.IsAttribute);
     }
 
     [Fact]

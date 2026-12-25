@@ -42,7 +42,10 @@ public sealed record ContentPublicationBody(
     MappingTemplate Mapping,
     IReadOnlyList<FunctionalScenario> Scenarios,
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? LookupTables = null,
-    SchemaUpload? SourceSchema = null);
+    SchemaUpload? SourceSchema = null,
+    Tradux.Domain.Layouts.LayoutDefinition? Layout = null,
+    IReadOnlyList<LayoutVariantUpload>? AlternateLayouts = null,
+    bool RequireLayoutIdentification = false);
 
 /// <summary>
 /// Escrita por HTTP (ADR-0012 §6): camadas, vínculo, publicação, rollback,
@@ -188,7 +191,7 @@ public static class AdministrationEndpoints
         string organizationId, IAuditSink audit, CancellationToken cancellationToken, int limit = 100) =>
         TypedResults.Ok(await audit.ListAsync(organizationId, Math.Clamp(limit, 1, 500), cancellationToken));
 
-    private static async Task<Results<Ok<PublicationResult>, UnprocessableEntity<PublicationResult>, ProblemHttpResult>> BindAsync(
+    private static async Task<Results<Ok<PublicationResult>, UnprocessableEntity<PublicationResult>, Conflict<PublicationResult>, ProblemHttpResult>> BindAsync(
         string organizationId, string templateId, string operation, BindBody body, LayeredTemplateService service, HttpContext http, CancellationToken cancellationToken)
     {
         if (!TemplateRequests.TryKey(organizationId, templateId, operation, out var key, out var problem))
@@ -222,7 +225,7 @@ public static class AdministrationEndpoints
         }
     }
 
-    private static async Task<Results<Ok<PublicationResult>, UnprocessableEntity<PublicationResult>, ProblemHttpResult>> PublishTopAsync(
+    private static async Task<Results<Ok<PublicationResult>, UnprocessableEntity<PublicationResult>, Conflict<PublicationResult>, ProblemHttpResult>> PublishTopAsync(
         string organizationId, string templateId, string operation, PublishTopBody body, LayeredTemplateService service, HttpContext http, CancellationToken cancellationToken)
     {
         if (!TemplateRequests.TryKey(organizationId, templateId, operation, out var key, out var problem))
@@ -238,7 +241,7 @@ public static class AdministrationEndpoints
         return Publication(await service.PublishAsync(key, body.Top, http.Principal().Actor, cancellationToken));
     }
 
-    private static async Task<Results<Ok<PublicationResult>, UnprocessableEntity<PublicationResult>, ProblemHttpResult>> PublishContentAsync(
+    private static async Task<Results<Ok<PublicationResult>, UnprocessableEntity<PublicationResult>, Conflict<PublicationResult>, ProblemHttpResult>> PublishContentAsync(
         string organizationId, string templateId, string operation, ContentPublicationBody body, ContentPublicationService service,
         HttpContext http, CancellationToken cancellationToken) =>
         TemplateRequests.TryKey(organizationId, templateId, operation, out var key, out var problem)
@@ -389,7 +392,9 @@ public static class AdministrationEndpoints
         try
         {
             var result = await packages.ImportAsync(body.ToArray(), key, http.Principal().Actor, cancellationToken);
-            return result.Success ? TypedResults.Ok(result) : TypedResults.UnprocessableEntity(result);
+            return result.Success ? TypedResults.Ok(result)
+                : result.Diagnostics.Any(d => d.Code == Tradux.Application.Seeding.TemplateOwnership.ManagedBySeedCode) ? TypedResults.Conflict(result)
+                : TypedResults.UnprocessableEntity(result);
         }
         catch (Tradux.Application.Packaging.PackageValidationException ex)
         {
@@ -397,7 +402,7 @@ public static class AdministrationEndpoints
         }
     }
 
-    private static Results<Ok<PublicationResult>, UnprocessableEntity<PublicationResult>, ProblemHttpResult> Publication(PublicationResult result) =>
+    private static Results<Ok<PublicationResult>, UnprocessableEntity<PublicationResult>, Conflict<PublicationResult>, ProblemHttpResult> Publication(PublicationResult result) =>
         TemplateRequests.Publication(result);
 
     private static ProblemHttpResult Bad(string message) => TemplateRequests.Bad(message);

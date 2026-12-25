@@ -27,11 +27,13 @@ public class CompositeSchemaImportTests
     {
         var imported = XsdFiles.Import(FixturePath);
         var root = imported.Schema.RootContent;
+        // Atributos do raiz (ADR-0029) vêm antes, como "@nome"; aqui contam só os elementos.
+        var elements = root.Items.Where(i => i is not ScalarElementItem { Element.IsAttribute: true }).ToList();
 
         Assert.Equal(ParticleKind.Sequence, root.Kind);
-        Assert.Equal(8, root.Items.Count);
+        Assert.Equal(8, elements.Count);
 
-        var namesInOrder = root.Items.Select(GetItemName).ToArray();
+        var namesInOrder = elements.Select(GetItemName).ToArray();
         Assert.Equal(
             ["numero", "dataEmissao", "tomador", "itens", "valorTotal", "valorDeducao", "dataCancelamento", "observacao"],
             namesInOrder);
@@ -121,9 +123,12 @@ public class CompositeSchemaImportTests
     public void Root_attribute_versao_is_fixed()
     {
         var imported = XsdFiles.Import(FixturePath);
-        var versao = imported.Schema.Attributes.Single(a => a.Name == "versao");
+        // Atributos viram campos "@nome" no início do conteúdo (ADR-0029); fixo = obrigatório com o valor do schema.
+        var versao = imported.Schema.RootContent.Items.OfType<ScalarElementItem>().Single(i => i.Element.Name == "@versao").Element;
 
-        Assert.Equal("1.00", versao.FixedValue);
+        Assert.Equal("1.00", versao.DefaultValue);
+        Assert.True(versao.IsAttribute);
+        Assert.True(versao.Cardinality.IsRequired);
     }
 
     [Fact]

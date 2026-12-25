@@ -24,7 +24,92 @@ internal static class PublicationGates
 {
     public const string GateExecutionFailedCode = "GATE_EXECUTION_FAILED";
 
+    public const string LayoutScenarioMismatchCode = "LAYOUT_SCENARIO_MISMATCH";
+    public const string LayoutScenarioUnknownCode = "LAYOUT_SCENARIO_UNKNOWN_LAYOUT";
+
+    /// <summary>
+    /// Gates de todas as versões de layout (ADR-0030): cada variante passa pelos mesmos gates com os
+    /// cenários dela (sem rótulo = a principal), e o XML de cada cenário precisa ser identificado
+    /// como a própria variante — exclusividade das condições comprovada por evidência.
+    /// </summary>
     public static PipelineResult Evaluate(PublicationCandidate candidate, IReadOnlyList<FunctionalScenario> scenarios, GenerationLimits limits)
+    {
+        if (candidate.Content.Layout is null)
+        {
+            // Sem versões de layout, cenário marcado com uma versão não é aceito em silêncio como da principal.
+            var stray = scenarios.Where(s => s.Layout is not null).Select(s => new Diagnostic(DiagnosticSeverity.Critical, LayoutScenarioUnknownCode,
+                $"Cenário '{s.Name}': a versão de layout '{s.Layout}' não existe no template.", null, null,
+                "O template não tem versões de layout: tire 'layout' do cenário.")).ToList();
+            var single = EvaluateVariant(candidate, scenarios, limits);
+            return stray.Count == 0 ? single : single with { Failures = [.. stray, .. single.Failures] };
+        }
+
+        var layouts = candidate.Layouts;
+        var labels = layouts.Select(l => l.Content.Layout!.SourceLayout).ToList();
+        var failures = new List<Diagnostic>();
+        foreach (var scenario in scenarios.Where(s => s.Layout is not null && !labels.Contains(s.Layout)))
+        {
+            failures.Add(new Diagnostic(DiagnosticSeverity.Critical, LayoutScenarioUnknownCode,
+                $"Cenário '{scenario.Name}': a versão de layout '{scenario.Layout}' não existe no template.", null, null,
+                $"Use uma destas versões: {string.Join(", ", labels)}."));
+        }
+
+        failures.AddRange(IdentificationFailures(candidate, scenarios, labels, limits));
+
+        var cases = new List<Contracts.Quality.StructuralCaseResult>();
+        var gaps = new List<Contracts.Quality.CoverageGap>();
+        for (var i = 0; i < layouts.Count; i++)
+        {
+            var label = labels[i];
+            var own = scenarios.Where(s => (s.Layout ?? labels[0]) == label).ToList();
+            var result = EvaluateVariant(layouts[i], own, limits);
+            var prefix = layouts.Count > 1 ? $"Versão de layout '{label}': " : "";
+            failures.AddRange(result.Failures.Select(f => f with { Message = prefix + f.Message }));
+            cases.AddRange(layouts.Count > 1 ? result.Report.Cases.Select(c => c with { Name = $"[{label}] {c.Name}" }) : result.Report.Cases);
+            gaps.AddRange(result.Report.NotCovered);
+        }
+
+        return new PipelineResult(failures, new Contracts.Quality.QualityReport(cases, gaps));
+    }
+
+    /// <summary>Cenário com XML de origem precisa ser identificado como a versão de layout dele (com condições).</summary>
+    private static IEnumerable<Diagnostic> IdentificationFailures(
+        PublicationCandidate candidate, IReadOnlyList<FunctionalScenario> scenarios, IReadOnlyList<string> labels, GenerationLimits limits)
+    {
+        if (candidate.LayoutIdentifier is not { } identifier)
+        {
+            yield break;
+        }
+
+        foreach (var scenario in scenarios.Where(s => s.SourceXml is { Length: > 0 }))
+        {
+            var expected = scenario.Layout ?? labels[0];
+            if (scenario.SourceXml!.Length > limits.MaxSourceXmlCharacters)
+            {
+                continue; // o gate funcional acusa o limite
+            }
+
+            var match = identifier.Identify(System.Text.Encoding.UTF8.GetBytes(scenario.SourceXml!));
+            var found = match.Candidates.Select(i => labels[i]).ToList();
+            if (found.Contains(expected))
+            {
+                continue; // a versão do cenário está entre as que aceitam o XML (a ordem do template decide entre elas)
+            }
+
+            var what = match.Kind switch
+            {
+                Engine.Layouts.LayoutMatchKind.Identified => $"foi identificado como {(found.Count == 1 ? "a versão" : "as versões")} '{string.Join("', '", found)}'",
+                Engine.Layouts.LayoutMatchKind.Unknown => "declara uma versão que nenhuma condição aceita",
+                Engine.Layouts.LayoutMatchKind.LimitReached => "não declara a versão nos primeiros nós lidos",
+                _ => "não declara versão identificável",
+            };
+            yield return new Diagnostic(DiagnosticSeverity.Critical, LayoutScenarioMismatchCode,
+                $"Cenário '{scenario.Name}' é da versão de layout '{expected}', mas o XML de origem {what}.", null, null,
+                "Ajuste as condições de identificação para que cada versão reconheça só os XMLs dela (ou corrija a versão do cenário).");
+        }
+    }
+
+    private static PipelineResult EvaluateVariant(PublicationCandidate candidate, IReadOnlyList<FunctionalScenario> scenarios, GenerationLimits limits)
     {
         // Obrigatório sem mapeamento, operador inválido etc. (diagnóstico crítico de compilação).
         var compilation = GenerationResultMapper.ToContract(
@@ -78,7 +163,22 @@ public static class StructuralTestGate
             }
         }
 
-        var report = StructuralTestRunner.Run(candidate.Template, candidate.Content.Mapping, candidate.Content.LookupTables, seeds);
+        // Contexto dos casos sintéticos: parâmetros/instante do primeiro cenário que fixa parâmetros (ou instante).
+        var contextScenario = scenarios.FirstOrDefault(s => s.Parameters is { Count: > 0 }) ?? scenarios.FirstOrDefault(s => s.Now is not null);
+        RequestContext? context = null;
+        if (contextScenario is not null)
+        {
+            try
+            {
+                context = SourceInputs.Context(contextScenario, limits);
+            }
+            catch (ArgumentException)
+            {
+                // Parâmetros inválidos no cenário: o gate funcional acusa.
+            }
+        }
+
+        var report = StructuralTestRunner.Run(candidate.Template, candidate.Content.Mapping, QualityTables.Keys(candidate.Content), seeds, context);
         if (report.Cases.Count == 0)
         {
             return ([new Diagnostic(DiagnosticSeverity.Critical, StructuralTestFailedCode,

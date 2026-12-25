@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using System.Reflection;
 using Tradux.Domain.Mapping;
+using Tradux.Domain.ReferenceData;
 using Tradux.Domain.SourceData;
 using Tradux.Engine.Diagnostics;
 using Tradux.Engine.Operators;
@@ -33,10 +34,11 @@ public static class TemplateCompiler
         MappingTemplate template,
         ImportedXsd xsd,
         RuleOperatorCatalog? operatorCatalog = null,
-        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? lookupTables = null)
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? lookupTables = null,
+        IReadOnlyDictionary<string, ReferenceTable>? referenceTables = null)
     {
         var catalog = operatorCatalog ?? RuleOperatorCatalog.CreateDefault();
-        var context = new OperatorBuildContext(lookupTables ?? new Dictionary<string, IReadOnlyDictionary<string, string>>());
+        var context = new OperatorBuildContext(lookupTables ?? new Dictionary<string, IReadOnlyDictionary<string, string>>(), referenceTables);
         var diagnostics = new List<EngineDiagnostic>();
 
         var attemptsToMapSomething = template.Fields.Count > 0 || template.Complex.Count > 0 || template.Collections.Count > 0;
@@ -50,8 +52,28 @@ public static class TemplateCompiler
         var rootContent = CompileParticle(
             xsd.Schema.RootContent, template, catalog, context, diagnostics, "/" + xsd.Schema.RootElementName, optional: false);
 
-        return new CompiledTemplate { Xsd = xsd, RootContent = rootContent, CompileTimeDiagnostics = diagnostics };
+        return new CompiledTemplate
+        {
+            Xsd = xsd, RootContent = rootContent, CompileTimeDiagnostics = diagnostics,
+            RequiredParameters = Operators.RequestParameterUsage.Required(template),
+        };
     }
+
+    /// <summary>
+    /// Compila uma regra isolada (valor ou condição) para avaliar sobre uma árvore de dados — mesma
+    /// compilação usada nos campos do template. Serve à pré-visualização de regras no editor e aos testes.
+    /// </summary>
+    /// <exception cref="NotSupportedException">Regra inválida (operador desconhecido, aridade, literal exigido).</exception>
+    /// <exception cref="InvalidOperationException">Tabela inexistente.</exception>
+    public static Func<SourceDataTree, object?> CompileRule(
+        RuleNode rule,
+        RuleOperatorCatalog? operatorCatalog = null,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? lookupTables = null,
+        IReadOnlyDictionary<string, ReferenceTable>? referenceTables = null) =>
+        CompileValueExpression(
+            rule,
+            operatorCatalog ?? RuleOperatorCatalog.CreateDefault(),
+            new OperatorBuildContext(lookupTables ?? new Dictionary<string, IReadOnlyDictionary<string, string>>(), referenceTables));
 
     private static CompiledParticle CompileParticle(
         SchemaParticle particle,
@@ -75,7 +97,9 @@ public static class TemplateCompiler
             switch (item)
             {
                 case ScalarElementItem scalar:
-                    CompileScalarItem(scalar.Element, fieldsByName, catalog, context, diagnostics, xpathPrefix, bindings, itemsOptional);
+                    // Atributo (ADR-0029): obrigatoriedade própria, nunca ramo de choice.
+                    CompileScalarItem(scalar.Element, fieldsByName, catalog, context, diagnostics, xpathPrefix, bindings,
+                        scalar.Element.IsAttribute ? optional : itemsOptional);
                     break;
 
                 case ComplexElementItem complex:
@@ -101,7 +125,7 @@ public static class TemplateCompiler
             }
         }
 
-        if (choice && !optional && particle.Cardinality.IsRequired && bindings.Count == 0)
+        if (choice && !optional && particle.Cardinality.IsRequired && !bindings.Any(b => !IsAttribute(b)))
         {
             var branches = string.Join(", ", particle.Items.Select(BranchName).Where(n => n is not null));
             diagnostics.Add(EngineDiagnostic.Critical(
@@ -114,8 +138,12 @@ public static class TemplateCompiler
         return new CompiledParticle { Items = bindings, Kind = particle.Kind, Cardinality = particle.Cardinality };
     }
 
+    /// <summary>Binding de atributo do elemento dono (ADR-0029): fora da escolha de ramos.</summary>
+    internal static bool IsAttribute(CompiledItemBinding binding) => binding is CompiledScalarBinding { Element.IsAttribute: true };
+
     private static string? BranchName(SchemaParticleItem item) => item switch
     {
+        ScalarElementItem { Element.IsAttribute: true } => null,
         ScalarElementItem scalar => scalar.Element.Name,
         ComplexElementItem complex => complex.Name,
         GroupItem { Group.Items.Count: > 0 } group => $"({group.Group.Kind.ToString().ToLowerInvariant()})",
@@ -250,6 +278,9 @@ public static class TemplateCompiler
         var resolveCollection = CompileValueExpression(new FieldReferenceNode(collectionMapping.SourceCollectionPath), catalog, context);
         var filter = collectionMapping.Filter is null ? null : CompileValueExpression(collectionMapping.Filter, catalog, context);
         var orderByKey = collectionMapping.OrderByKey is null ? null : CompileValueExpression(collectionMapping.OrderByKey, catalog, context);
+        var whenEmpty = collectionMapping.WhenEmpty is null
+            ? null
+            : CompileParticle(complex.Content, collectionMapping.WhenEmpty, catalog, context, diagnostics, xpath + "[vazia]", optional: false);
 
         bindings.Add(new CompiledCollectionBinding
         {
@@ -260,6 +291,7 @@ public static class TemplateCompiler
             Filter = filter,
             OrderByKey = orderByKey,
             ItemContent = itemContent,
+            WhenEmpty = whenEmpty,
         });
     }
 
@@ -329,8 +361,13 @@ public static class TemplateCompiler
                 $"argumento(s), recebeu {op.Arguments.Count}.");
         }
 
-        var compiledArguments = op.Arguments.Select(a => BuildExpression(a, treeParam, catalog, context)).ToList();
-        return definition.Build(op.Arguments, compiledArguments, context);
+        var compiledArguments = op.Arguments
+            .Select((a, i) => definition.DeferredArguments.Contains(i)
+                ? Expression.Constant(null, typeof(object))
+                : BuildExpression(a, treeParam, catalog, context))
+            .ToList();
+        var scoped = context.ForTree(treeParam, rule => CompileValueExpression(rule, catalog, context));
+        return definition.Build(op.Arguments, compiledArguments, scoped);
     }
 
     private static Expression BuildFieldReference(FieldReferenceNode reference, ParameterExpression treeParam)

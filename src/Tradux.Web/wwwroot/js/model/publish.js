@@ -13,7 +13,7 @@ const SCENARIO_NAME = 'XML de exemplo do editor';
  * @param {{ templateId, schema, mapping, lookupTables, sourceSchema, sampleXml, expectedXml }} input
  * @returns {{ problems: string[], request: { templateId: string, body: object }|null }}
  */
-export function buildPublication({ templateId, schema, mapping, lookupTables, sourceSchema, sampleXml, expectedXml }) {
+export function buildPublication({ templateId, schema, mapping, lookupTables, sourceSchema, sampleXml, expectedXml, parameters, now }) {
   const problems = [];
   const name = templateId?.trim() ?? '';
   if (!name) problems.push('Informe o nome do template.');
@@ -33,21 +33,44 @@ export function buildPublication({ templateId, schema, mapping, lookupTables, so
         sourceSchema,
         mapping,
         lookupTables: lookupTables ?? {},
-        scenarios: [{ name: SCENARIO_NAME, sourceXml: sampleXml, expectedXml }],
+        scenarios: [scenario(sampleXml, expectedXml, parameters, now)],
       },
     },
   };
 }
 
+/** Cenário do editor; parâmetros e instante fixo só quando informados (cenários antigos não mudam). */
+function scenario(sourceXml, expectedXml, parameters, now) {
+  const result = { name: SCENARIO_NAME, sourceXml, expectedXml };
+  const params = requestParameters(parameters);
+  if (Object.keys(params).length > 0) result.parameters = params;
+  if (now?.trim()) result.now = now.trim();
+  return result;
+}
+
+/** Linhas [nome, valor] do editor → dicionário (linha sem nome fica de fora). */
+export const requestParameters = (rows) => Object.fromEntries((rows ?? [])
+  .filter(([name]) => String(name ?? '').trim() !== '')
+  .map(([name, value]) => [String(name).trim(), String(value ?? '')]));
+
 export function describePublication(result) {
   if (!result) return null;
   if (result.success) return { ok: true, text: `Publicado: versão ${result.snapshotVersion} ativa.` };
   const codes = [...new Set((result.diagnostics ?? []).map((d) => d.code))];
-  return { ok: false, text: `Publicação recusada pelos gates (${codes.join(', ') || 'sem código'}). A versão ativa não mudou.` };
+  return { ok: false, text: `Publicação recusada (${codes.join(', ') || 'sem código'}). A versão ativa não mudou.` };
 }
 
 /** Cenário de exemplo de uma versão: o primeiro com XML de origem e XML esperado (senão, o primeiro com XML de origem). */
 export function sampleScenario(scenarios) {
   const withXml = (scenarios ?? []).find((s) => s.sourceXml && s.expectedXml) ?? (scenarios ?? []).find((s) => s.sourceXml);
   return { sampleXml: withXml?.sourceXml ?? '', expectedXml: withXml?.expectedXml ?? '' };
+}
+
+/** Parâmetros da requisição e instante fixo do mesmo cenário que sampleScenario escolhe. */
+export function scenarioContext(scenarios) {
+  const withXml = (scenarios ?? []).find((s) => s.sourceXml && s.expectedXml) ?? (scenarios ?? []).find((s) => s.sourceXml);
+  return {
+    requestParameters: Object.entries(withXml?.parameters ?? {}).map(([k, v]) => [k, String(v ?? '')]),
+    fixedNow: withXml?.now ?? '',
+  };
 }

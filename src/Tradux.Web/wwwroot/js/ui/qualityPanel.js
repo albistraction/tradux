@@ -7,7 +7,7 @@ import { summarizeQuality, describeFailure } from '../model/quality.js';
 
 /** Painel "Testes estruturais" do rascunho. props: { result (DraftQualityResult|null), error, stale, onSelectPath(path) } */
 export function qualityPanel({ result, error, stale, onSelectPath }) {
-  return h('div', { 'aria-live': 'polite' },
+  return h('div', {},
     error && h('p', { class: 'banner error', role: 'alert' }, error),
     result && qualityReport({
       report: result.report,
@@ -31,15 +31,15 @@ export function qualityReport({ report, passed, compileFailed = false, stale = f
   const parts = [];
 
   if (compileFailed && total === 0) {
-    parts.push(h('div', { class: 'banner error', role: 'status' }, '✖ O DE-PARA não compila — use "Testar" para ver os diagnósticos.'));
+    parts.push(h('div', { class: 'banner error', role: 'status' }, 'O DE-PARA não compila — use "Testar" para ver os diagnósticos.'));
   } else if (total === 0) {
     // Zero casos nunca é aprovação (revisão da Fase 8, B2).
-    parts.push(h('div', { class: 'banner error', role: 'status' }, '✖ Nenhum caso estrutural pôde ser gerado — a publicação seria recusada.'));
+    parts.push(h('div', { class: 'banner error', role: 'status' }, 'Nenhum caso estrutural pôde ser gerado — a publicação seria recusada.'));
   } else {
     parts.push(h('div', { class: `banner ${passed ? 'ok' : 'error'}`, role: 'status' },
       passed
-        ? `✔ ${passedCount} de ${total} casos estruturais aprovados.`
-        : `✖ ${total - passedCount} de ${total} casos estruturais reprovados — a publicação seria recusada.`,
+        ? `${passedCount} de ${total} casos estruturais aprovados.`
+        : `${total - passedCount} de ${total} casos estruturais reprovados — a publicação seria recusada.`,
       stale ? h('span', { class: 'muted' }, ' (o DE-PARA mudou desde a execução)') : null));
   }
 

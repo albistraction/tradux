@@ -16,6 +16,9 @@ public sealed class CompiledTemplate
     public required CompiledParticle RootContent { get; init; }
     public required IReadOnlyList<EngineDiagnostic> CompileTimeDiagnostics { get; init; }
 
+    /// <summary>Parâmetros da requisição sem padrão (<c>param(nome)</c>): quem converte recusa a requisição sem eles.</summary>
+    public IReadOnlyList<string> RequiredParameters { get; init; } = [];
+
     public bool HasCriticalCompileTimeDiagnostics =>
         CompileTimeDiagnostics.Any(d => d.Severity == EngineDiagnosticSeverity.Critical);
 }

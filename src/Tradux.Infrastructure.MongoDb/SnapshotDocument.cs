@@ -24,6 +24,7 @@ internal sealed class SnapshotDocument
         public const string ContentHash = "contentHash";
         public const string Status = "status";
         public const string PublishedAtUtc = "publishedAtUtc";
+        public const string ReferenceTablePins = "referenceTablePins";
     }
 
     [BsonId]
@@ -77,6 +78,34 @@ internal sealed class SnapshotDocument
     [BsonIgnoreIfNull]
     public string? ScenariosJson { get; set; }
 
+    /// <summary>Tabelas de referência fixadas (ADR-0027, JSON canônico); ausente = nenhuma.</summary>
+    [BsonElement("referenceTablesJson")]
+    [BsonIgnoreIfNull]
+    public string? ReferenceTablesJson { get; set; }
+
+    /// <summary>Só nome/versão/hash das tabelas fixadas — consultável sem ler o conteúdo (dependentes, republicação).</summary>
+    [BsonElement(Fields.ReferenceTablePins)]
+    [BsonIgnoreIfNull]
+    public List<ReferenceTablePinDocument>? ReferenceTablePins { get; set; }
+
+    /// <summary>Versão de layout da variante principal (ADR-0030, JSON canônico); ausente = template sem versões de layout.</summary>
+    [BsonElement("layoutJson")]
+    [BsonIgnoreIfNull]
+    public string? LayoutJson { get; set; }
+
+    /// <summary>
+    /// Versões de layout alternativas (ADR-0030): lista de conteúdos completos em JSON canônico
+    /// (XSDs em Base64). Ausente = só a principal.
+    /// </summary>
+    [BsonElement("alternateLayoutsJson")]
+    [BsonIgnoreIfNull]
+    public string? AlternateLayoutsJson { get; set; }
+
+    /// <summary>XML sem versão de layout identificável é reprovado (ADR-0030); ausente = falso.</summary>
+    [BsonElement("requireLayoutIdentification")]
+    [BsonIgnoreIfDefault]
+    public bool RequireLayoutIdentification { get; set; }
+
     /// <summary>XSD de origem (Fase 12, ADR-0015); ausente = template sem entrada XML.</summary>
     [BsonElement("sourceSchema")]
     [BsonIgnoreIfNull]
@@ -101,6 +130,18 @@ internal sealed class SourceSchemaDocument
     [BsonElement("extensionsJson")]
     [BsonIgnoreIfNull]
     public string? ExtensionsJson { get; set; }
+}
+
+internal sealed class ReferenceTablePinDocument
+{
+    [BsonElement("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [BsonElement("version")]
+    public int Version { get; set; }
+
+    [BsonElement("contentHash")]
+    public string ContentHash { get; set; } = string.Empty;
 }
 
 internal sealed class SchemaFileDocument

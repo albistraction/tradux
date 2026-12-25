@@ -24,4 +24,12 @@ public sealed record RuleOperatorDefinition(
     string Name,
     int MinArguments,
     int MaxArguments,
-    Func<IReadOnlyList<RuleNode>, IReadOnlyList<Expression>, OperatorBuildContext, Expression> Build);
+    Func<IReadOnlyList<RuleNode>, IReadOnlyList<Expression>, OperatorBuildContext, Expression> Build)
+{
+    /// <summary>
+    /// Posições de argumentos que o próprio operador compila em outro escopo (sub-regra por item,
+    /// via <see cref="OperatorBuildContext.CompileRule"/>): o compilador não os compila no escopo
+    /// atual e passa uma constante nula no lugar — evita compilação exponencial em agregações aninhadas.
+    /// </summary>
+    public IReadOnlySet<int> DeferredArguments { get; init; } = new HashSet<int>();
+}

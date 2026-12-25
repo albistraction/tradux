@@ -605,7 +605,8 @@ public static class StructuralSuiteBuilder
                 var array = new JsonArray();
                 for (var i = 0; i < count; i++)
                 {
-                    array.Add(Object(collection.Item, mode));
+                    // Lista de valores simples: texto numérico serve a texto e a número.
+                    array.Add(collection.ValueItems ? JsonValue.Create((i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)) : Object(collection.Item, mode));
                 }
 
                 Set(result, collection.Path, array);
@@ -676,8 +677,10 @@ public static class StructuralTestRunner
     public const string ValueUnavailableCode = "SYNTHETIC_VALUE_UNAVAILABLE";
     public const string ChoiceBranchUnreachableCode = "CHOICE_BRANCH_UNREACHABLE";
 
-    public static QualityReport Run(CompiledTemplate template, SuitePlan plan)
+    /// <param name="context">Parâmetros e instante da requisição em cada caso (operadores <c>param</c>/<c>now</c>); nulo = sem parâmetros, instante atual.</param>
+    public static QualityReport Run(CompiledTemplate template, SuitePlan plan, Generation.RequestContext? context = null)
     {
+        context ??= Generation.RequestContext.Of(null, TimeProvider.System.GetUtcNow());
         var results = new List<StructuralCaseResult>(plan.Cases.Count + plan.UnavailableRequired.Count);
         foreach (var field in plan.UnavailableRequired)
         {
@@ -699,7 +702,7 @@ public static class StructuralTestRunner
                 continue;
             }
 
-            var outcome = XmlGenerationEngine.Generate(template, SourceDataTree.FromJson(testCase.Data));
+            var outcome = XmlGenerationEngine.Generate(template, context.Apply(SourceDataTree.FromJson(testCase.Data), testCase.Data));
             if (testCase.ExpectValid)
             {
                 var criticals = outcome.Success ? [] : outcome.Diagnostics.Where(d => d.Severity == EngineDiagnosticSeverity.Critical).ToList();
@@ -725,11 +728,12 @@ public static class StructuralTestRunner
 
     /// <summary>Perfil → suíte → execução, para um template já compilado.</summary>
     public static QualityReport Run(CompiledTemplate template, Domain.Mapping.MappingTemplate mapping,
-        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> lookupTables, IReadOnlyList<JsonElement>? seeds = null)
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> lookupTables, IReadOnlyList<JsonElement>? seeds = null,
+        Generation.RequestContext? context = null)
     {
         // Um prazo para tudo (valores sintéticos com pattern caro também): o que não couber reprova.
         using var deadline = Engine.Validation.GenerationDeadline.Start(StructuralSuiteBuilder.MaxRunTime);
         var profile = SourceProfiler.Build(template.Xsd.Schema, mapping, contentWithoutData: Engine.Execution.RuleExecutor.ContentWithoutData(template));
-        return Run(template, StructuralSuiteBuilder.Build(profile, lookupTables, seeds));
+        return Run(template, StructuralSuiteBuilder.Build(profile, lookupTables, seeds), context);
     }
 }

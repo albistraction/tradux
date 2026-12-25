@@ -6,7 +6,7 @@ projeto.
 - Autorização é sempre por ação/recurso: `template.read`, `template.create`,
   `template.edit`, `template.test`, `template.publish`, `template.use`,
   `template.archive`, `template.import`, `template.export`,
-  `diagnostic.capture`, `audit.read`. Nunca introduza um atalho tipo
+  `diagnostic.capture`, `audit.read`, `assistant.use` (assistente com o Claude, ADR-0028). Nunca introduza um atalho tipo
   `IsAdmin` que ignore essa lista.
 - Toda entidade de domínio relevante (contrato, template, camada, snapshot,
   publicação) é isolada por organização/tenant. Toda query de leitura filtra

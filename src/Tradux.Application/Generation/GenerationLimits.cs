@@ -33,6 +33,12 @@ public sealed class GenerationLimits
     /// <summary>Tamanho máximo, em caracteres, de um XML de origem (ADR-0015 §4).</summary>
     public int MaxSourceXmlCharacters { get; set; } = 1_048_576;
 
+    /// <summary>Parâmetros máximos por requisição (operador <c>param</c>, ver <see cref="RequestContext"/>).</summary>
+    public int MaxParameters { get; set; } = 32;
+
+    /// <summary>Tamanho máximo, em caracteres, do valor de um parâmetro.</summary>
+    public int MaxParameterLength { get; set; } = 1_024;
+
     /// <summary>Os mesmos limites aplicados durante a leitura do XML de origem.</summary>
     public SourceXmlLimits SourceXml => new(MaxSourceXmlCharacters, MaxDepth);
 
@@ -112,6 +118,8 @@ public sealed class GenerationLimits
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxNodes, 1, nameof(MaxNodes));
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxTextLength, 1, nameof(MaxTextLength));
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxSourceXmlCharacters, 1, nameof(MaxSourceXmlCharacters));
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxParameters, 0, nameof(MaxParameters));
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxParameterLength, 1, nameof(MaxParameterLength));
         return this;
     }
 

@@ -7,11 +7,13 @@ import { TEMPLATE_NAME } from './publish.js';
 import { pruneMappings } from './draft.js';
 import { validSchemaChanges } from './schemaChanges.js';
 import { validRows } from './lookupTables.js';
+import { storedLayouts, validStoredLayouts } from './layouts.js';
 
 const STORAGE_KEY = 'tradux-editor-draft-v2';
 
 const STORED_FIELDS = [
   'current', 'schema', 'tree', 'mappings', 'lookupTables', 'expectedXml', 'sourceSchema', 'sourceTree', 'sampleXml', 'schemaChanges',
+  'requestParameters', 'fixedNow', 'baseline', 'layouts', 'layoutsBaseline',
 ];
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -36,6 +38,11 @@ export function draftProblems(draft) {
     problems.push('tabelas DE-PARA inválidas.');
   }
   if (draft.sampleXml != null && typeof draft.sampleXml !== 'string') problems.push('XML de exemplo inválido.');
+  if (draft.requestParameters != null && !(Array.isArray(draft.requestParameters)
+    && draft.requestParameters.every((r) => Array.isArray(r) && r.length === 2 && r.every((c) => typeof c === 'string')))) {
+    problems.push('parâmetros da requisição inválidos.');
+  }
+  if (draft.fixedNow != null && typeof draft.fixedNow !== 'string') problems.push('instante fixo inválido.');
   if (draft.sourceTree != null && !(draft.sourceTree.root && Array.isArray(draft.sourceTree.root.children) && validUpload(draft.sourceSchema))) {
     problems.push('XSD de origem ausente ou inválido.');
   }
@@ -49,7 +56,14 @@ export function fromStoredDraft(draft) {
 
   const tree = draft.tree ?? null;
   return {
-    current: { templateId: draft.current.templateId, isNew: Boolean(draft.current.isNew), baseVersion: draft.current.baseVersion ?? null },
+    current: {
+      templateId: draft.current.templateId,
+      // Operação e dono voltam junto: sem a operação, versões/publicar/reativar iriam para "default" (lista vazia).
+      operation: typeof draft.current.operation === 'string' && draft.current.operation ? draft.current.operation : 'default',
+      isNew: Boolean(draft.current.isNew),
+      baseVersion: draft.current.baseVersion ?? null,
+      owner: draft.current.owner === 'seed' ? 'seed' : 'api',
+    },
     schema: draft.schema ?? null,
     tree,
     mappings: tree ? pruneMappings(tree.root, draft.mappings ?? {}) : {},
@@ -60,15 +74,23 @@ export function fromStoredDraft(draft) {
     sourceTree: draft.sourceTree ?? null,
     sampleXml: draft.sampleXml ?? '',
     schemaChanges: tree && validSchemaChanges(draft.schemaChanges) ? draft.schemaChanges : null,
+    requestParameters: draft.requestParameters ?? [],
+    fixedNow: draft.fixedNow ?? '',
+    baseline: typeof draft.baseline === 'string' ? draft.baseline : null,
+    // Versões de layout (ADR-0030): forma inválida descarta só elas, a edição ativa continua.
+    layouts: validStoredLayouts(draft.layouts) ? draft.layouts : null,
+    layoutsBaseline: typeof draft.layoutsBaseline === 'string' ? draft.layoutsBaseline : null,
   };
 }
 
+/** Grava o rascunho; false = não coube ou armazenamento bloqueado (a edição continua só em memória). */
 export function saveLocalDraft(state) {
-  if (!state.current) return;
+  if (!state.current) return true;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(STORED_FIELDS.map((key) => [key, state[key]]))));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(STORED_FIELDS.map((key) => [key, key === 'layouts' ? storedLayouts(state.layouts) : state[key]]))));
+    return true;
   } catch {
-    // Sem espaço ou armazenamento bloqueado: a edição continua em memória.
+    return false;
   }
 }
 

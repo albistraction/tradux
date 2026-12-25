@@ -60,6 +60,13 @@ descobre o que um endpoint remoto aceita.
 - Nova versão do XSD de destino: relatório de mudanças e remapeamento guiado
   (remapear/mapear/revisar/informativo), nada some em silêncio (ADR-0017).
 - Destino com xs:choice/all (grupos transparentes no mapeamento) (ADR-0018).
+- Versões de layout (ADR-0030): um snapshot leva todas as versões do template
+  (principal + `AlternateLayouts`), identificadas no XML por condições de caminho
+  restrito (sem XPath); versão declarada desconhecida nunca cai em fallback.
+- Template como artefato (ADR-0031): o pacote `.traduxpkg` vai para o repositório de deploy;
+  `Tradux:Mode` = `Authoring` (padrão, tudo) ou `Runtime` (só converte); `Tradux:Seed:Manifest`
+  carrega os pacotes no startup pelos gates; dono único por template (`seed` recusa publicar/rollback
+  pela API com `TEMPLATE_MANAGED_BY_SEED`).
 - Contratos explícitos, nunca convenção implícita (ADR-0020): escopo raiz é
   `FieldScope.Root`, objeto como item é `SingleObjectAsItem`.
 - Só o microsserviço (ADR-0025): sem SDK, sem conversor C# gerado, sem
@@ -87,8 +94,9 @@ descobre o que um endpoint remoto aceita.
 - SDK .NET: fixado em `global.json` (10.0.400 confirmado no ambiente,
   ver ADR-0002). `Directory.Build.props` fixa `net10.0`/`Nullable`/`ImplicitUsings`
   para todos os projetos.
-- Projetos atuais (Fase 22):
-  `src/Tradux.{Domain,Xsd,Engine,Contracts,Application,Infrastructure.MongoDb,Api,Web,Knowledge}`,
+- Projetos atuais (Fase 24):
+  `src/Tradux.{Domain,Xsd,Engine,Contracts,Application,Infrastructure.MongoDb,Infrastructure.Anthropic,Api,Web,Knowledge}`
+  (`Infrastructure.Anthropic` = adaptador do assistente com o Claude, ADR-0028),
   `tests/Tradux.{Domain,Xsd,Engine,Application,Knowledge}.Tests`,
   `tests/Tradux.Api.IntegrationTests` (sobe um `mongod` real via
   `EphemeralMongo`; a 1ª execução baixa o MongoDB — precisa de internet uma
@@ -104,6 +112,8 @@ descobre o que um endpoint remoto aceita.
   (Chrome/Edge headless).
 - Contêineres: `docker compose -f deploy/docker-compose.yml --env-file deploy/.env up --build`
   (MongoDB replica set + API :8080 + editor :8081; ver `deploy/.env.example`).
+  Produção em `Runtime` com manifesto: acrescente `-f deploy/docker-compose.runtime.yml`
+  (pacotes em `deploy/templates/`, ADR-0031).
 - Carga (Fase 11): a suíte roda 200/min e 2.000/min em janela de 15 s;
   execução completa: `TRADUX_LOAD_SECONDS=60 dotnet test tests/Tradux.Api.IntegrationTests
   --filter "FullyQualifiedName~Phase11Performance"` (relatórios em `artifacts/perf/`,

@@ -18,7 +18,11 @@ namespace Tradux.Application.Layers;
 public sealed record LayerVersionResult(TemplateLayer Layer, IReadOnlyList<TemplateUpdate> Updates);
 
 /// <summary>Resultado de um rollback.</summary>
-public sealed record RollbackResult(bool Success, int? ActiveVersion, int? PreviousVersion, string? Error);
+public sealed record RollbackResult(bool Success, int? ActiveVersion, int? PreviousVersion, string? Error)
+{
+    /// <summary>Código estável da recusa (ex.: <c>TEMPLATE_MANAGED_BY_SEED</c>); nulo no sucesso.</summary>
+    public string? Code { get; init; }
+}
 
 /// <summary>Explicação de um snapshot publicado: camadas usadas e a história de cada regra.</summary>
 public sealed record ResolutionExplanation(int Version, SnapshotManifest? Manifest);
@@ -53,11 +57,17 @@ public sealed class LayeredTemplateService
     private readonly ITemplateSnapshotRepository _snapshots;
     private readonly AuditTrail _audit;
     private readonly SnapshotCompiler _compiler;
+    /// <summary>Rollback recusado (versão inexistente, concorrência).</summary>
+    public const string RollbackFailedCode = "ROLLBACK_FAILED";
+
     private readonly SnapshotPublisher _publisher;
     private readonly Generation.GenerationLimits _limits;
     private readonly LayerResolver _resolver = new();
     private readonly TimeProvider _time = TimeProvider.System;
+    private readonly IReferenceTableStore? _referenceTables;
+    private readonly ITemplateOwnershipStore? _ownership;
 
+    /// <param name="ownership">Dono de cada template (ADR-0031): template de dono seed não publica nem reativa versão por aqui; nulo = sem a regra.</param>
     public LayeredTemplateService(
         ITemplateLayerRepository layers,
         ITemplateBindingRepository bindings,
@@ -65,8 +75,12 @@ public sealed class LayeredTemplateService
         ITemplateSnapshotRepository snapshots,
         IAuditSink audit,
         SnapshotCompiler compiler,
-        Generation.GenerationLimits? limits = null)
+        Generation.GenerationLimits? limits = null,
+        IReferenceTableStore? referenceTables = null,
+        ITemplateOwnershipStore? ownership = null)
     {
+        _referenceTables = referenceTables;
+        _ownership = ownership;
         _limits = (limits ?? Generation.GenerationLimits.Default).Validated();
         _layers = layers;
         _bindings = bindings;
@@ -224,13 +238,27 @@ public sealed class LayeredTemplateService
     /// Vincula o template a uma cadeia (pelo topo) e publica. O vínculo só é
     /// gravado se a publicação passar.
     /// </summary>
-    public async Task<PublicationResult> BindAndPublishAsync(
+    public Task<PublicationResult> BindAndPublishAsync(
         TemplateKey key,
         LayerRef top,
         UpdatePolicy policy,
         IReadOnlyList<FunctionalScenario> scenarios,
         string actor,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        BindAndPublishAsync(key, top, policy, scenarios, actor, pinnedTables: null, cancellationToken);
+
+    /// <param name="pinnedTables">
+    /// Tabelas de referência já fixadas (importação de pacote: as do snapshot de origem, para o
+    /// hash bater); nulo = fixa a versão vigente de cada tabela da organização (ADR-0027).
+    /// </param>
+    internal async Task<PublicationResult> BindAndPublishAsync(
+        TemplateKey key,
+        LayerRef top,
+        UpdatePolicy policy,
+        IReadOnlyList<FunctionalScenario> scenarios,
+        string actor,
+        IReadOnlyDictionary<string, PinnedReferenceTable>? pinnedTables,
+        CancellationToken cancellationToken)
     {
         var chain = await LoadChainAsync(top, key.OrganizationId, cancellationToken).ConfigureAwait(false);
         if (chain.Error is not null)
@@ -240,7 +268,8 @@ public sealed class LayeredTemplateService
 
         var binding = new TemplateBinding { Key = key, Policy = policy, Scenarios = scenarios, Lineage = Lineage(chain.Layers) };
         var active = await _snapshots.GetActiveVersionAsync(key, cancellationToken).ConfigureAwait(false);
-        var result = await TryPublishAsync(key, chain.Layers, binding, active, actor, "template.publish", cancellationToken).ConfigureAwait(false);
+        var evaluation = await EvaluateAsync(key, chain.Layers, binding, cancellationToken, pinnedTables).ConfigureAwait(false);
+        var result = await TryPublishAsync(key, chain.Layers, binding, active, actor, "template.publish", cancellationToken, evaluation).ConfigureAwait(false);
         if (result.Success)
         {
             await _bindings.UpsertAsync(binding, cancellationToken).ConfigureAwait(false);
@@ -251,7 +280,9 @@ public sealed class LayeredTemplateService
     }
 
     /// <summary>Publica uma nova cadeia (ex.: nova versão da camada cliente) para um template já vinculado.</summary>
-    public async Task<PublicationResult> PublishAsync(TemplateKey key, LayerRef top, string actor, CancellationToken cancellationToken = default)
+    /// <param name="expectedActiveVersion">Versão ativa lida por quem chama (republicação); nulo = a lida aqui.</param>
+    public async Task<PublicationResult> PublishAsync(
+        TemplateKey key, LayerRef top, string actor, CancellationToken cancellationToken = default, int? expectedActiveVersion = null)
     {
         var binding = await _bindings.GetAsync(key, cancellationToken).ConfigureAwait(false);
         if (binding is null)
@@ -265,7 +296,7 @@ public sealed class LayeredTemplateService
             return await FailAsync(key, actor, "template.publish", chain.Code, chain.Error, cancellationToken).ConfigureAwait(false);
         }
 
-        var active = await _snapshots.GetActiveVersionAsync(key, cancellationToken).ConfigureAwait(false);
+        var active = expectedActiveVersion ?? await _snapshots.GetActiveVersionAsync(key, cancellationToken).ConfigureAwait(false);
         var result = await TryPublishAsync(key, chain.Layers, binding, active, actor, "template.publish", cancellationToken).ConfigureAwait(false);
         if (result.Success)
         {
@@ -276,6 +307,24 @@ public sealed class LayeredTemplateService
         }
 
         return result;
+    }
+
+    /// <summary>Simulação (ADR-0027): resolve a cadeia do topo, fixa as tabelas vigentes e roda os gates sem gravar. Vazio = passaria.</summary>
+    internal async Task<IReadOnlyList<Diagnostic>> EvaluatePublicationAsync(TemplateKey key, LayerRef top, CancellationToken cancellationToken)
+    {
+        var binding = await _bindings.GetAsync(key, cancellationToken).ConfigureAwait(false);
+        if (binding is null)
+        {
+            return [Diagnostic.Critical(ChainInvalidCode, $"Template '{key}' ainda não foi vinculado a camadas.")];
+        }
+
+        var chain = await LoadChainAsync(top, key.OrganizationId, cancellationToken).ConfigureAwait(false);
+        if (chain.Error is not null)
+        {
+            return [Diagnostic.Critical(chain.Code, chain.Error)];
+        }
+
+        return (await EvaluateAsync(key, chain.Layers, binding, cancellationToken).ConfigureAwait(false)).Failures;
     }
 
     /// <summary>Troca política de atualização e/ou cenários funcionais do vínculo.</summary>
@@ -292,8 +341,13 @@ public sealed class LayeredTemplateService
         return updated;
     }
 
-    /// <summary>Acesso, resolução, compilação e gates — sem publicar (usado por proposta manual e por publicação).</summary>
-    private Evaluation Evaluate(TemplateKey key, IReadOnlyList<TemplateLayer> chain, TemplateBinding binding)
+    /// <summary>
+    /// Acesso, resolução, fixação das tabelas de referência (ADR-0027), compilação e gates — sem
+    /// publicar (usado por proposta manual e por publicação).
+    /// </summary>
+    private async Task<Evaluation> EvaluateAsync(
+        TemplateKey key, IReadOnlyList<TemplateLayer> chain, TemplateBinding binding, CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, PinnedReferenceTable>? pinnedTables = null)
     {
         if (ChainAccessError(key, chain) is { } denied)
         {
@@ -316,7 +370,10 @@ public sealed class LayeredTemplateService
                 .Select(c => new Diagnostic(DiagnosticSeverity.Critical, c.Code, c.Message, c.Path, null, $"Introduzido por {c.IntroducedBy}.")).ToList());
         }
 
-        if (_publisher.Prepare(resolved.Content, out var failure) is not { } candidate)
+        var content = pinnedTables is not null
+            ? resolved.Content with { ReferenceTables = pinnedTables }
+            : await ReferenceData.ReferenceTablePinning.PinLatestAsync(_referenceTables, _compiler, key.OrganizationId, resolved.Content, cancellationToken).ConfigureAwait(false);
+        if (_publisher.Prepare(content, out var failure) is not { } candidate)
         {
             return new Evaluation(resolved, [failure!]);
         }
@@ -325,18 +382,38 @@ public sealed class LayeredTemplateService
         return new Evaluation(resolved with { Content = candidate.Content }, result.Failures, result.Report, candidate);
     }
 
+    /// <summary>Publicação por camadas sobre template com versões de layout (ADR-0030): recusada, nunca as apaga.</summary>
+    public const string LayoutsUnsupportedCode = "LAYOUT_LAYERS_UNSUPPORTED";
+
     /// <summary>
     /// Avalia (ou reaproveita a avaliação desta mesma cadeia) e publica
     /// condicionado à versão ativa <paramref name="expectedActive"/>.
     /// Concorrência (outra publicação chegou antes) vira falha
     /// <see cref="PublicationResult.ConcurrentChangeCode"/>, sem gravar nada.
     /// </summary>
+
     private async Task<PublicationResult> TryPublishAsync(
         TemplateKey key, IReadOnlyList<TemplateLayer> chain, TemplateBinding binding, int? expectedActive,
         string actor, string action, CancellationToken cancellationToken, Evaluation? evaluated = null)
     {
-        var evaluation = evaluated ?? Evaluate(key, chain, binding);
+        var evaluation = evaluated ?? await EvaluateAsync(key, chain, binding, cancellationToken).ConfigureAwait(false);
         var conflicts = evaluation.Resolved?.Conflicts ?? [];
+        if (await Seeding.TemplateOwnership.CheckChangeAsync(_ownership, key, actor, cancellationToken).ConfigureAwait(false) is { } managed)
+        {
+            evaluation = evaluation with { Failures = [.. evaluation.Failures, managed] };
+        }
+
+        if (await _snapshots.GetActiveAsync(key, cancellationToken).ConfigureAwait(false) is { Content.Layout: not null })
+        {
+            // Camadas produzem um layout só (ADR-0030): publicar por camadas apagaria as versões de layout da versão ativa.
+            evaluation = evaluation with
+            {
+                Failures = [.. evaluation.Failures, Diagnostic.Critical(LayoutsUnsupportedCode,
+                    $"A versão ativa de '{key}' tem versões de layout, que a publicação por camadas ainda não mantém.",
+                    "Publique pelo editor/cadastro do template (conteúdo completo com as versões de layout).")],
+            };
+        }
+
         if (evaluation.Failures.Count > 0 || evaluation.Candidate is null)
         {
             Observability.TraduxTelemetry.Publication(key, "layers", false, evaluation.Failures);
@@ -375,6 +452,11 @@ public sealed class LayeredTemplateService
     public async Task<RollbackResult> RollbackAsync(TemplateKey key, int? targetVersion, string actor, CancellationToken cancellationToken = default)
     {
         var active = await _snapshots.GetActiveVersionAsync(key, cancellationToken).ConfigureAwait(false);
+        if (await Seeding.TemplateOwnership.CheckChangeAsync(_ownership, key, actor, cancellationToken).ConfigureAwait(false) is { } managed)
+        {
+            return await RollbackFailedAsync(key, actor, active, managed.Message, cancellationToken, managed.Code).ConfigureAwait(false);
+        }
+
         var versions = await _snapshots.ListVersionsAsync(key, cancellationToken).ConfigureAwait(false);
         var target = targetVersion ?? versions.Select(v => v.Version).Where(v => active is null || v < active).DefaultIfEmpty(0).Max();
 
@@ -417,10 +499,10 @@ public sealed class LayeredTemplateService
         return new RollbackResult(true, target, active, null);
     }
 
-    private async Task<RollbackResult> RollbackFailedAsync(TemplateKey key, string actor, int? active, string error, CancellationToken cancellationToken)
+    private async Task<RollbackResult> RollbackFailedAsync(TemplateKey key, string actor, int? active, string error, CancellationToken cancellationToken, string code = RollbackFailedCode)
     {
-        await _audit.RecordAsync(key.OrganizationId, actor, "template.rollback", key.ToString(), "rejected", new() { ["error"] = error }, cancellationToken).ConfigureAwait(false);
-        return new RollbackResult(false, active, active, error);
+        await _audit.RecordAsync(key.OrganizationId, actor, "template.rollback", key.ToString(), "rejected", new() { ["error"] = error, ["code"] = code }, cancellationToken).ConfigureAwait(false);
+        return new RollbackResult(false, active, active, error) { Code = code };
     }
 
     /// <summary>Explicação da resolução de um snapshot (ativo ou versão informada).</summary>
@@ -613,7 +695,7 @@ public sealed class LayeredTemplateService
             chain = built;
         }
 
-        var evaluation = Evaluate(binding.Key, chain, binding);
+        var evaluation = await EvaluateAsync(binding.Key, chain, binding, cancellationToken).ConfigureAwait(false);
         var changes = evaluation.Resolved is { } resolved
             ? ResolutionDiff.Compute(PublishedEntries(active), active.Manifest, resolved.Entries, resolved.Manifest)
             : [];
@@ -673,7 +755,7 @@ public sealed class LayeredTemplateService
             var chain = await BuildProposedChainAsync(update.ProposedChain, update.RebasedFrom, cancellationToken).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("Camadas da proposta não existem mais.");
 
-            var evaluation = Evaluate(key, chain, binding);
+            var evaluation = await EvaluateAsync(key, chain, binding, cancellationToken).ConfigureAwait(false);
             final = await ApplyAsync(binding, update with { Conflicts = evaluation.Resolved?.Conflicts ?? [], GateFailures = evaluation.Failures },
                 evaluation, update.FromSnapshotVersion, actor, cancellationToken).ConfigureAwait(false);
         }
@@ -934,11 +1016,13 @@ public sealed class LayeredTemplateService
         var regressions = new List<ScenarioRegression>();
         foreach (var scenario in binding.Scenarios)
         {
+            // Mesmo instante nos dois lados: cenário sem instante fixo não acusa diferença só porque o relógio andou.
+            var now = _time.GetUtcNow();
             // Cada lado lê o cenário com o próprio XSD de origem (pode ter mudado na proposta).
             Domain.SourceData.SourceDataTree dataBefore, dataAfter;
             try
             {
-                dataBefore = Generation.SourceInputs.Tree(scenario, currentSource, _limits);
+                dataBefore = Generation.SourceInputs.Tree(scenario, currentSource, _limits, now);
             }
             catch (Exception ex) when (ex is ArgumentException or Xsd.SourceXmlException)
             {
@@ -948,7 +1032,7 @@ public sealed class LayeredTemplateService
 
             try
             {
-                dataAfter = Generation.SourceInputs.Tree(scenario, proposed.Source, _limits);
+                dataAfter = Generation.SourceInputs.Tree(scenario, proposed.Source, _limits, now);
             }
             catch (Exception ex) when (ex is ArgumentException or Xsd.SourceXmlException)
             {

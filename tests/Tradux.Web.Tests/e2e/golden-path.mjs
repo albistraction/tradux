@@ -2,7 +2,8 @@
 // Dirige o editor real (Tradux.Web) num Edge/Chrome headless pelo
 // protocolo DevTools (WebSocket nativo do Node — sem dependências):
 //   A. tela inicial → novo template; XSD de origem → XSD de destino; DE-PARA
-//      por clique e arraste, "for each" com filtro, concat, tabela; teste;
+//      por clique e arraste, repetição ("for each") com filtro, concat pelo
+//      seletor de transformação, tabela do template; teste;
 //      publica a v1 pelos gates; o integrador converte pelo serviço
 //      (POST /v1/templates/{nome}/convert); publica a v2; reativa a v1; abre a
 //      versão de novo a partir da tela inicial e confere que nada se perdeu.
@@ -61,7 +62,7 @@ async function main() {
   try {
     const cdp = await connect(port);
     await run(cdp);
-    console.log('\nGATE OK: DE-PARA criado, testado e publicado no navegador; o microsserviço converte o XML, versiona, reativa e reabre versões; troca de XSD de destino com remapeamento.');
+    console.log('\nGATE OK: DE-PARA criado, testado e publicado no navegador; o microsserviço converte o XML, versiona, reativa e reabre versões; troca de XSD de destino com remapeamento; versões de layout identificadas pelo XML.');
   } finally {
     browser.kill();
     await sleep(500);
@@ -77,7 +78,13 @@ async function convert(templateId, xml, query = '') {
   const response = await fetch(`${API_URL}/v1/templates/${templateId}/convert${query}`, {
     method: 'POST', headers: { Authorization: `ApiKey ${API_KEY}`, 'Content-Type': 'application/xml' }, body: xml,
   });
-  return { status: response.status, version: response.headers.get('X-Template-Version'), body: await response.text() };
+  return {
+    status: response.status,
+    version: response.headers.get('X-Template-Version'),
+    sourceLayout: response.headers.get('X-Source-Layout'),
+    targetLayout: response.headers.get('X-Target-Layout'),
+    body: await response.text(),
+  };
 }
 
 // Documento buscado a cada escolha: um redesenho invalida os ids de nó anteriores —
@@ -96,20 +103,31 @@ async function pick(page, selector, file) {
   }
 }
 
+/** A área de teste começa recolhida: abre pelo botão "Teste" antes de digitar nos XML de exemplo/esperado. */
+async function openTestArea(page, selector) {
+  if (!['#sample-xml', '#expected-xml'].includes(selector)) return;
+  if (await page.eval(`!!document.querySelector('#sample-xml')`)) return;
+  await mouseClick(page, await center(page, `document.querySelector('#btn-toggle-test')`, 'abrir o teste'));
+  await waitFor(page, `!!document.querySelector('#sample-xml')`, 'área de teste aberta');
+}
+
 async function replaceText(page, selector, text) {
+  await openTestArea(page, selector);
   await mouseClick(page, await center(page, `document.querySelector(${JSON.stringify(selector)})`, selector));
   await page.eval(`document.querySelector(${JSON.stringify(selector)}).select()`);
   await page.send('Input.insertText', { text });
   await sleep(80);
 }
 
-async function newTemplate(page, name) {
+async function newTemplate(page, name, { discardCurrent = false } = {}) {
   await setInput(page, '#new-template-name', name);
   await clickButton(page, 'Criar DE-PARA');
+  if (discardCurrent) await acceptDialog(page); // "Descartar a edição de …?"
   await waitFor(page, `(document.querySelector('#current-template')?.textContent ?? '').includes(${JSON.stringify(`${name} (novo)`)})`, `editor do template ${name}`);
 }
 
 async function loadXsds(page, sourcePath, destinationPath, destinationField) {
+  // Sem os dois XSDs, o editor mostra a configuração dos dois layouts lado a lado.
   await pick(page, '#source-xsd-files', sourcePath);
   await expectText(page, '#source-schema-panel .file-list', 'origem-exemplo.xsd');
   await clickButton(page, 'Carregar XSD de origem');
@@ -145,6 +163,7 @@ async function testOk(page, what = 'DE-PARA válido') {
 }
 
 async function publish(page, version) {
+  await openSide(page, 'publish');
   await clickButton(page, `Publicar versão ${version}`);
   await waitFor(page, `/Publicado|recusada/.test(document.querySelector('#publish-status')?.textContent ?? '') || document.querySelectorAll('#publish-panel .banner.warning li').length > 0`, 'resultado da publicação', 120000);
   const status = await page.eval(`document.querySelector('#publish-status')?.textContent ?? ''`);
@@ -173,13 +192,14 @@ async function run(page) {
   await setInput(page, '#api-key', API_KEY);
   await clickButton(page, 'Conectar');
   await waitFor(page, `!document.querySelector('#status-bar .banner.error') && !!document.querySelector('#templates-table, #no-templates')`, 'lista de templates com a credencial');
+  if (process.env.E2E_ONLY === 'C') { await partC(page, { fresh: true }); return; } // depuração: só as versões de layout
   if (await page.eval(`document.querySelector('#api-key').value`) !== '') throw new Error('O campo de credencial deveria ser limpo depois de usado.');
 
   const templateA = `pedido-e2e-${Date.now()}`;
   step(`A1. novo template ${templateA}: XSD de origem (NotaErp) → XSD de destino (PedidoComItens)`);
   await newTemplate(page, templateA);
   await loadXsds(page, sourceXsdPath, colecaoXsdPath, 'descricao');
-  await expectText(page, '#status-bar', 'obrigatório(s) sem mapeamento');
+  await expectText(page, '#status-bar', 'campos obrigatórios sem origem');
   await waitFor(page, `[...document.querySelectorAll('.source-field .name')].some(n => n.textContent === '@situacao')`, 'campos de origem vindos do XSD');
 
   step('A2. numero ← Numero (clique); valorTotal ← Valor (arrastando o conteúdo simples $value)');
@@ -191,36 +211,36 @@ async function run(page) {
 
   step("A2'. XML de exemplo; testando já: o envelope obrigatório <itens> sai vazio (revisão B1)");
   await setInput(page, '#sample-xml', pedidoXml);
-  await expectText(page, '#status-bar', 'todos os obrigatórios mapeados');
+  await expectText(page, '#status-bar', 'Todos os campos obrigatórios têm origem');
   const minimal = await testOk(page);
   if (!['<itens />', '<itens/>'].some((t) => minimal.includes(t))) throw new Error(`XML sem <itens/> vazio:\n${minimal}`);
 
   step('A2". teclado: selecionar um nó com Enter mantém o foco nele (revisão A1)');
-  await page.eval(`(${byText('.dest-node .name', 'numero')})?.closest('button').focus()`);
+  await page.eval(`(${byText('.dest-node .name', 'numero')})?.closest('.dest-node').focus()`);
   for (const type of ['keyDown', 'keyUp']) {
     await page.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : undefined });
   }
   await waitFor(page, `document.activeElement?.classList.contains('dest-node') && document.activeElement.querySelector('.name')?.textContent === 'numero' && document.activeElement.classList.contains('selected')`, 'foco continua no nó selecionado');
 
-  step('A3. item: bloco "for each" sobre Itens.Item, com filtro ValorUnitario > 0 no query builder');
+  step('A3. item: repetição ("for each") sobre Itens.Item, com filtro ValorUnitario > 0 no query builder');
   await clickDestination(page, 'item');
-  await clickButton(page, 'Criar bloco "for each"');
+  await clickButton(page, 'Repetir para cada item de uma lista');
   await expectSummary(page, 'item', 'para cada item de Itens.Item');
-  await clickButton(page, '+ adicionar filtro');
-  await clickButton(page, '+ condição');
+  await clickButton(page, 'Filtrar itens'); // a grade de cláusulas abre com uma linha
   await setSelect(page, `[aria-label="Campo da condição"]`, 'ValorUnitario');
   await setSelect(page, `[aria-label="Operador da condição"]`, 'greaterThan');
-  await setSelect(page, `[aria-label="Valor da condição: tipo da constante"]`, 'number');
   await setInput(page, `[aria-label="Valor da condição: constante"]`, '0');
   await expectSummary(page, 'item', 'onde ValorUnitario > 0');
 
   step('A4. campos do item: descricao ← Descricao, valorUnitario ← ValorUnitario (escopo do item)');
   await clickDestination(page, 'descricao');
-  await expectText(page, '#source-panel', 'item de Itens.Item');
+  await expectText(page, '#source-scope', 'item de Itens.Item');
   await clickSource(page, 'Descricao');
+  // O chip da linha mostra o escopo de iteração (cada item × raiz), não só o campo.
+  await waitFor(page, `(${byText('.dest-node .name', 'descricao')})?.closest('.dest-node').querySelector('.chip-source')?.textContent.includes('cada Itens.Item')`, 'chip com o escopo de iteração');
   await clickDestination(page, 'valorUnitario');
   await clickSource(page, 'ValorUnitario');
-  await expectText(page, '#status-bar', 'todos os obrigatórios mapeados');
+  await expectText(page, '#status-bar', 'Todos os campos obrigatórios têm origem');
 
   step('A5. testando o DE-PARA com o XML de exemplo');
   const xml = await testOk(page);
@@ -232,7 +252,7 @@ async function run(page) {
   step('A6. transformação: descricao = concat($index, ": ", Descricao), montada no editor de valor');
   await clickDestination(page, 'descricao');
   await setSelect(page, '[aria-label="Valor: tipo"]', 'operator');
-  await setSelect(page, '[aria-label="Valor: operador"]', 'concat');
+  await chooseOperator(page, 'Valor: operador', 'concat');
   await setSelect(page, '[aria-label="parte: campo de origem"]', '$index');
   await clickButton(page, '+ parte');
   await setSelect(page, '[aria-label="parte 2: tipo"]', 'literal');
@@ -244,15 +264,15 @@ async function run(page) {
 
   step('A7. obrigatório sem mapeamento: marcação visual + diagnóstico que leva ao campo');
   await clickDestination(page, 'numero');
-  await clickButton(page, 'Remover mapeamento');
-  await expectText(page, '#status-bar', '1 obrigatório(s) sem mapeamento');
-  await waitFor(page, `(${byText('.dest-node .name', 'numero')})?.closest('button').classList.contains('status-missing')`, 'numero marcado como obrigatório sem mapeamento');
+  await clickButton(page, 'Remover');
+  await expectText(page, '#status-bar', '1 campo obrigatório sem origem');
+  await waitFor(page, `(${byText('.dest-node .name', 'numero')})?.closest('.dest-node').classList.contains('status-missing')`, 'numero marcado como obrigatório sem origem');
   await clickDestination(page, 'valorTotal');
   await clickButton(page, 'Testar');
   await waitFor(page, `(document.querySelector('#test-panel [role="status"]')?.textContent ?? '').includes('ainda não é válido')`, 'teste reprovado');
   await expectText(page, '#test-panel .diagnostics', 'MAPPING_MISSING_REQUIRED');
   await clickButton(page, '/PedidoComItens/numero');
-  await waitFor(page, `(${byText('.dest-node .name', 'numero')})?.closest('button').classList.contains('selected')`, 'diagnóstico seleciona o campo');
+  await waitFor(page, `(${byText('.dest-node .name', 'numero')})?.closest('.dest-node').classList.contains('selected')`, 'diagnóstico seleciona o campo');
 
   step('A8. XML esperado diferente: a diferença é apontada no primeiro clique (revisão A2/A10)');
   await clickDestination(page, 'numero');
@@ -266,12 +286,14 @@ async function run(page) {
   await expectText(page, '#test-panel .diagnostics', '/PedidoComItens/numero');
   await expectText(page, '#test-panel .diagnostics', '"OUTRO"');
 
-  step('A9. tabela DE-PARA: digitar o nome e Enter cria e mostra a tabela na hora (revisão R2)');
+  step('A9. tabela DE-PARA do template: digitar o nome e Enter cria e mostra a tabela na hora (revisão R2)');
+  await openSide(page, 'tables');
   await setInput(page, '[aria-label="Nome da nova tabela DE-PARA"]', 'rotulos');
   for (const type of ['keyDown', 'keyUp']) {
     await page.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : undefined });
   }
   await expectText(page, '#tables-panel', 'rotulos (1)');
+  await closeSide(page);
 
   step('A10. testes estruturais automáticos: dados sintéticos do XSD, sem digitar nada');
   await clickButton(page, 'Testes estruturais');
@@ -283,13 +305,17 @@ async function run(page) {
   await expectText(page, '#quality-panel table.quality', 'Repetições');
 
   step('A11. publicar: XML esperado errado é recusado pelos gates; o correto vira a versão 1');
+  await openSide(page, 'publish');
   await clickButton(page, 'Publicar versão 1');
   await waitFor(page, `(document.querySelector('#publish-status')?.textContent ?? '').includes('recusada')`, 'publicação recusada (cenário com XML esperado errado)');
   await expectText(page, '#publish-panel', 'SCENARIO_FAILED');
+  await closeSide(page);
   await replaceText(page, '#expected-xml', expectedXml.replace('<numero>OUTRO</numero>', '<numero>000123</numero>'));
   await publish(page, 1);
+  await openSide(page, 'versions');
   await expectText(page, '#versions-table', 'v1');
   await expectText(page, '#current-template', 'a partir da v1');
+  await closeSide(page);
 
   step('A12. integrador: POST /v1/templates/{nome}/convert devolve o XML convertido pela v1');
   const v1 = await convert(templateA, pedidoXml);
@@ -307,28 +333,35 @@ async function run(page) {
   await replaceText(page, '#expected-xml', ' '); // o esperado da v1 não vale mais
   await replaceText(page, '#expected-xml', await testOk(page));
   await publish(page, 2);
+  await closeSide(page);
   const v2 = await convert(templateA, pedidoXml);
   if (v2.version !== '2' || !v2.body.includes('<descricao>Consultoria</descricao>')) throw new Error(`Conversão pela v2 falhou: ${v2.body.slice(0, 1000)}`);
 
   step('A14. reativar a v1 pelo histórico: o serviço volta a converter com ela');
+  await openSide(page, 'versions');
   await mouseClick(page, await center(page, `document.querySelector('[aria-label="Reativar a versão 1"]')`, 'reativar v1'));
-  await expectText(page, '#status-bar', 'Versão 1 reativada');
+  await acceptDialog(page);
+  await expectText(page, '#toasts', 'Versão 1 reativada');
+  await closeSide(page);
   const back = await convert(templateA, pedidoXml);
   if (back.version !== '1' || !back.body.includes('<descricao>0: Consultoria</descricao>')) throw new Error(`Depois do rollback a v1 deveria converter: ${back.body.slice(0, 1000)}`);
 
   step('A15. tela inicial: o template aparece com a v1 ativa; abrir traz o DE-PARA de volta, sem perder regra');
-  await clickButton(page, '← Templates');
+  await goHome(page);
   await waitFor(page, `!!document.querySelector('[data-template="${templateA}"]')`, 'template na lista');
   await expectText(page, '#templates-table', 'v1');
   await mouseClick(page, await center(page, `document.querySelector('[data-template="${templateA}"]')`, 'abrir template'));
   await expectText(page, '#current-template', `${templateA} · a partir da v1`);
   await expectSummary(page, 'item', 'onde ValorUnitario > 0');
   await expectSummary(page, 'descricao', 'concat($index, ": ", Descricao)');
+  await openSide(page, 'tables');
   await expectText(page, '#tables-panel', 'rotulos');
+  await closeSide(page);
   const reopened = await testOk(page, 'e igual ao XML esperado');
   if (!reopened.includes('<descricao>0: Consultoria</descricao>')) throw new Error(`Versão reaberta gera outro XML:\n${reopened}`);
 
   await partB(page);
+  await partC(page);
 
   if (screenshotPath) {
     const { data } = await page.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
@@ -343,9 +376,9 @@ async function run(page) {
 async function partB(page) {
   const templateB = `nota-erp-e2e-${Date.now()}`;
   step(`B1. segundo template ${templateB}: XML de origem (NotaErp) → DPS`);
-  await clickButton(page, '← Templates');
+  await goHome(page);
   await waitFor(page, `!!document.querySelector('#new-template-name')`, 'tela inicial');
-  await newTemplate(page, templateB);
+  await newTemplate(page, templateB, { discardCurrent: true });
   await loadXsds(page, sourceXsdPath, dpsXsdPath, 'cnpjPrestador');
   await setInput(page, '#sample-xml', sourceXml);
 
@@ -357,7 +390,7 @@ async function partB(page) {
     await clickDestination(page, destination);
     await clickSource(page, source);
   }
-  await expectText(page, '#status-bar', 'todos os obrigatórios mapeados');
+  await expectText(page, '#status-bar', 'Todos os campos obrigatórios têm origem');
   const generated = await testOk(page);
   for (const expected of ['>000123<', '>1500.50<', '>12345678000199<', '<codigoSituacao>1</codigoSituacao>']) {
     if (!generated.includes(expected)) throw new Error(`XML gerado do XML de origem não contém ${expected}:\n${generated}`);
@@ -366,6 +399,7 @@ async function partB(page) {
   step('B3. publicando a v1 e convertendo pelo serviço: igual ao testado no editor');
   await setInput(page, '#expected-xml', generated);
   await publish(page, 1);
+  await closeSide(page);
   const converted = await convert(templateB, sourceXml);
   if (converted.status !== 200 || converted.body !== generated) throw new Error(`Conversão pelo serviço difere do teste (${converted.status}):\n${converted.body}\n---\n${generated}`);
 
@@ -376,8 +410,8 @@ async function partB(page) {
     writeFileSync(v2, readFileSync(dpsXsdPath, 'utf8')
       .replace('name="cnpjPrestador"', 'name="cnpjDoPrestador"')
       .replace('<xs:element name="numero"', '<xs:element name="codigoMunicipio" type="xs:string"/>\n      <xs:element name="numero"'));
-    // Com o XSD já carregado, a troca fica recolhida em "Trocar o XSD de destino".
-    await mouseClick(page, await center(page, byText('#schema-panel summary', 'Trocar o XSD de destino (nova versão do layout)'), 'trocar XSD de destino'));
+    // Com os dois XSDs carregados, a troca abre a configuração de novo pelo cabeçalho da árvore de destino.
+    await mouseClick(page, await center(page, `document.querySelector('#btn-change-destination-xsd')`, 'trocar XSD de destino'));
     await pick(page, '#xsd-files', v2);
     await clickButton(page, 'Carregar XSD de destino');
     await expectText(page, '#changes-panel', 'Mapeamentos do XSD anterior para remapear (1)');
@@ -385,8 +419,10 @@ async function partB(page) {
     await waitFor(page, `!!document.querySelector('.dest-node .change-mark.impact-Map')`, 'campo novo marcado na árvore');
 
     step('B5. publicar fica bloqueado enquanto houver mapeamento pendente');
+    await openSide(page, 'publish');
     await clickButton(page, 'Publicar versão 2');
     await expectText(page, '#publish-panel', 'remapear ou descartar');
+    await closeSide(page);
 
     step('B6. "Mover para" a sugestão: o mapeamento de cnpjPrestador vai para cnpjDoPrestador');
     await mouseClick(page, await center(page,
@@ -398,6 +434,101 @@ async function partB(page) {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+// Versões de layout (ADR-0030): o mesmo template aceita o layout 2.1 e o 2.0 do XML de origem
+// (na 2.0 o número chama NumeroNota); o serviço lê @versao e converte com a versão certa.
+async function partC(page, { fresh = false } = {}) {
+  const templateC = `nota-layouts-e2e-${Date.now()}`;
+  const xml20 = sourceXml.replace('versao="2.1"', 'versao="2.0"').replace('<Numero>000123</Numero>', '<NumeroNota>000123</NumeroNota>');
+  step(`C1. terceiro template ${templateC}: layout 2.1 mapeado e testado`);
+  if (!fresh) await goHome(page);
+  await waitFor(page, `!!document.querySelector('#new-template-name')`, 'tela inicial');
+  await newTemplate(page, templateC, { discardCurrent: !fresh });
+  await loadXsds(page, sourceXsdPath, dpsXsdPath, 'cnpjPrestador');
+  await setInput(page, '#sample-xml', sourceXml);
+  for (const [destination, source] of [
+    ['numero', 'Numero'], ['dataEmissao', 'DataEmissao'], ['valorServico', '$value'], ['valorDesconto', 'Desconto'],
+    ['codigoServico', 'Codigo'], ['cnpjPrestador', 'Cnpj'], ['codigoSituacao', '@situacao'],
+  ]) {
+    await clickDestination(page, destination);
+    await clickSource(page, source);
+  }
+  await setInput(page, '#expected-xml', await testOk(page));
+
+  step('C2. painel Layouts: ativa versões de layout (origem 2.1 → destino 1.01)');
+  await openSide(page, 'layouts');
+  await setInput(page, '#layouts-enable input[name="label"]', '2.1');
+  await setInput(page, '#layouts-enable input[name="target"]', '1.01');
+  await clickButton(page, 'Ativar versões de layout');
+  await waitFor(page, `document.querySelector('#layout-0-label')?.value === '2.1'`, 'versão 2.1 criada');
+
+  step('C3. nova versão 2.0 a partir da 2.1: DE-PARA copiado, condição /*/@versao = 2.0');
+  await setInput(page, '#layouts-clone input[name="label"]', '2.0');
+  await setInput(page, '#layouts-clone input[name="target"]', '1.00');
+  await clickButton(page, 'Nova versão a partir da atual');
+  await expectText(page, '.layout-switch [aria-pressed="true"]', 'Layout 2.0');
+  await waitFor(page, `[...document.querySelectorAll('#layout-1 .condition-row input.values')].some(i => i.value === '2.0')`, 'condição da 2.0');
+  await expectSummary(page, 'numero', 'Numero');
+  await closeSide(page);
+
+  step('C4. XSD de origem da 2.0 (NumeroNota) e remapeamento do número; teste com XML 2.0');
+  const dir = mkdtempSync(join(tmpdir(), 'tradux-xsd-20-'));
+  try {
+    const v20 = join(dir, 'origem-exemplo.xsd');
+    writeFileSync(v20, readFileSync(sourceXsdPath, 'utf8').replace('name="Numero" type="xs:string"', 'name="NumeroNota" type="xs:string"'));
+    await mouseClick(page, await center(page, `document.querySelector('#btn-change-source-xsd')`, 'trocar XSD de origem'));
+    await pick(page, '#source-xsd-files', v20);
+    await clickButton(page, 'Carregar XSD de origem');
+    await waitFor(page, `!!(${byText('.source-field .name', 'NumeroNota')})`, 'campo NumeroNota na origem');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  // A árvore de origem acabou de ser redesenhada: confirma o mapeamento e tenta de novo uma vez.
+  for (let attempt = 1; ; attempt++) {
+    await sleep(300);
+    await clickDestination(page, 'numero');
+    await clickSource(page, 'NumeroNota');
+    try {
+      await expectSummary(page, 'numero', 'NumeroNota');
+      break;
+    } catch (e) {
+      const summary = await page.eval(`(${byText('.dest-node .name', 'numero')})?.closest('.dest-node')?.outerHTML.slice(0, 600) ?? '(sem nó)'`);
+      if (attempt >= 2) throw new Error(`${e.message}
+Nó numero: ${summary}`);
+    }
+  }
+  await replaceText(page, '#sample-xml', xml20);
+  const generated20 = await testOk(page);
+  await replaceText(page, '#expected-xml', generated20);
+
+  step('C5. a 2.1 continua com o próprio DE-PARA; publicando as duas versões de layout juntas');
+  await mouseClick(page, await center(page, byText('.layout-switch button', 'Layout 2.1'), 'Layout 2.1'));
+  await expectSummary(page, 'numero', 'Numero');
+  await waitFor(page, `!(${byText('.dest-node .summary', 'NumeroNota')})`, '2.1 sem NumeroNota');
+  await publish(page, 1);
+  await closeSide(page);
+
+  step('C6. integrador: o serviço identifica 2.0 e 2.1 pelo @versao; 2.5 é recusada');
+  const as20 = await convert(templateC, xml20);
+  if (as20.status !== 200 || as20.sourceLayout !== '2.0' || as20.targetLayout !== '1.00' || as20.body !== generated20) {
+    throw new Error(`XML 2.0 não convertido pela versão 2.0 (${as20.status}, ${as20.sourceLayout}):\n${as20.body}`);
+  }
+  const as21 = await convert(templateC, sourceXml);
+  if (as21.status !== 200 || as21.sourceLayout !== '2.1' || as21.targetLayout !== '1.01') throw new Error(`XML 2.1 não convertido pela 2.1 (${as21.status}, ${as21.sourceLayout}).`);
+  const as25 = await convert(templateC, sourceXml.replace('versao="2.1"', 'versao="2.5"'));
+  if (as25.status !== 422 || !as25.body.includes('LAYOUT_UNKNOWN')) throw new Error(`Versão 2.5 deveria ser recusada (${as25.status}):\n${as25.body}`);
+
+  step('C7. reabrindo o template: as duas versões de layout voltam, cada uma com o seu DE-PARA');
+  await goHome(page);
+  await waitFor(page, `!!document.querySelector('[data-template="${templateC}"]')`, 'template na lista');
+  // O cabeçalho já dizia "a partir da v1" antes de reabrir: espera o aviso da reabertura terminada.
+  await mouseClick(page, await center(page, `document.querySelector('[data-template="${templateC}"]')`, `abrir ${templateC}`));
+  await expectText(page, '#toasts', `Versão 1 de "${templateC}" aberta`);
+  await expectText(page, '.layout-switch [aria-pressed="true"]', 'Layout 2.1');
+  await expectText(page, '.layout-switch', 'Layout 2.0');
+  await mouseClick(page, await center(page, byText('.layout-switch button', 'Layout 2.0'), 'Layout 2.0'));
+  await expectSummary(page, 'numero', 'NumeroNota');
 }
 
 // ---------------------------------------------------------------- ações de usuário
@@ -420,16 +551,50 @@ const byText = (selector, text) => `[...document.querySelectorAll(${JSON.stringi
 const clickButton = async (page, text) => mouseClick(page, await center(page, byText('button', text), `botão "${text}"`));
 
 const clickDestination = async (page, name) =>
-  mouseClick(page, await center(page, `${byText('.dest-node .name', name)}?.closest('button')`, `destino ${name}`));
+  mouseClick(page, await center(page, `${byText('.dest-node .name', name)}?.closest('.dest-node')`, `destino ${name}`));
 
 const clickSource = async (page, name) =>
-  mouseClick(page, await center(page, `${byText('.source-field .name', name)}?.closest('button')`, `origem ${name}`));
+  mouseClick(page, await center(page, `${byText('.source-field .name', name)}?.closest('.source-field')`, `origem ${name}`));
+
+const goHome = async (page) => mouseClick(page, await center(page, `document.querySelector('#btn-home')`, 'voltar para Templates'));
+
+/** Painel lateral do editor (Publicar, Versões, Tabelas do template): abre pelo botão do cabeçalho, se ainda não estiver aberto. */
+async function openSide(page, which) {
+  const open = await page.eval(`document.querySelector('#btn-open-${which}')?.getAttribute('aria-pressed') === 'true'`);
+  if (!open) await mouseClick(page, await center(page, `document.querySelector('#btn-open-${which}')`, `painel ${which}`));
+  await waitFor(page, `!document.querySelector('#side-panel').hidden`, `painel ${which} aberto`);
+}
+
+async function closeSide(page) {
+  if (await page.eval(`document.querySelector('#side-panel').hidden`)) return;
+  await mouseClick(page, await center(page, `document.querySelector('[aria-label="Fechar painel"]')`, 'fechar painel'));
+  await waitFor(page, `document.querySelector('#side-panel').hidden`, 'painel fechado');
+}
+
+/** Confirmação em diálogo próprio (<dialog>): clica no botão de confirmar. */
+async function acceptDialog(page) {
+  await waitFor(page, `!!document.querySelector('dialog[open] [data-confirm]')`, 'diálogo de confirmação');
+  await mouseClick(page, await center(page, `document.querySelector('dialog[open] [data-confirm]')`, 'confirmar'));
+  await waitFor(page, `!document.querySelector('dialog[open]')`, 'diálogo fechado');
+}
+
+/** Seletor de transformação (lista com busca): abre, digita o nome e confirma com Enter. */
+async function chooseOperator(page, label, name) {
+  await mouseClick(page, await center(page, `document.querySelector('[aria-label="${label}"]')`, `seletor ${label}`));
+  await waitFor(page, `document.activeElement?.classList.contains('picker-search')`, 'busca de transformação');
+  await page.send('Input.insertText', { text: name });
+  await sleep(80);
+  for (const type of ['keyDown', 'keyUp']) {
+    await page.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : undefined });
+  }
+  await waitFor(page, `!document.querySelector('.popover') && document.querySelector('[aria-label="${label}"]')?.dataset.operator === ${JSON.stringify(name)}`, `transformação ${name} escolhida`);
+}
 
 async function dragSourceToDestination(page, sourceName, destinationName) {
   // Arraste HTML5 com DataTransfer real (o headless não gera drag nativo por mouse).
   const ok = await page.eval(`(() => {
-    const source = ${byText('.source-field .name', sourceName)}?.closest('button');
-    const target = ${byText('.dest-node .name', destinationName)}?.closest('button');
+    const source = ${byText('.source-field .name', sourceName)}?.closest('.source-field');
+    const target = ${byText('.dest-node .name', destinationName)}?.closest('.dest-node');
     if (!source || !target) return false;
     const dt = new DataTransfer();
     source.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
@@ -442,19 +607,21 @@ async function dragSourceToDestination(page, sourceName, destinationName) {
 }
 
 async function setSelect(page, selector, value) {
-  const ok = await page.eval(`(() => { const s = document.querySelector(${JSON.stringify(selector)}); if (!s || ![...s.options].some(o => o.value === ${JSON.stringify(value)})) return false; s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  // Lista longa vira seletor com busca (botão com .pick); curta continua <select>.
+  const ok = await page.eval(`(() => { const s = document.querySelector(${JSON.stringify(selector)}); if (!s) return false; if (s.pick) return s.pick(${JSON.stringify(value)}); if (![...s.options].some(o => o.value === ${JSON.stringify(value)})) return false; s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
   if (!ok) throw new Error(`Seleção ${selector} = ${value} indisponível.`);
   await sleep(80);
 }
 
 async function setInput(page, selector, value) {
+  await openTestArea(page, selector);
   await mouseClick(page, await center(page, `document.querySelector(${JSON.stringify(selector)})`, selector));
   await page.send('Input.insertText', { text: value });
   await sleep(80);
 }
 
 async function expectSummary(page, destinationName, text) {
-  await waitFor(page, `(${byText('.dest-node .name', destinationName)})?.closest('button').querySelector('.summary').textContent.includes(${JSON.stringify(text)})`,
+  await waitFor(page, `(${byText('.dest-node .name', destinationName)})?.closest('.dest-node').querySelector('.summary').textContent.includes(${JSON.stringify(text)})`,
     `resumo de ${destinationName} contendo "${text}"`);
 }
 
@@ -468,7 +635,7 @@ async function waitFor(page, expression, what = expression, timeoutMs = 10000) {
     await sleep(100);
   }
 
-  const notice = await page.eval(`[...document.querySelectorAll('#status-bar, #schema-panel .banner, #source-schema-panel .banner, #home-view .banner, #test-panel .banner')].map(e => e.textContent).join(' | ')`);
+  const notice = await page.eval(`[...document.querySelectorAll('#status-bar, #notice-bar, #toasts, dialog[open], #side-panel .banner, #schema-panel .banner, #source-schema-panel .banner, #home-view .banner, #test-panel .banner')].map(e => e.textContent).join(' | ')`);
   const panel = await page.eval(`(() => { const b = [...document.querySelectorAll('button')].find(x => x.textContent.trim() === 'Testar'); const r = b?.getBoundingClientRect(); const hit = r ? document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) : null; return 'disabled=' + b?.disabled + ' hit=' + (hit?.outerHTML ?? '').slice(0, 120) + ' | ' + (document.querySelector('#test-panel')?.textContent ?? '').slice(0, 120); })()`);
   throw new Error(`Tempo esgotado esperando: ${what}. Barra de status: ${notice}
 Painel de teste: ${panel}

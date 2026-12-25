@@ -13,6 +13,9 @@ public enum BodyLimitKind
 
     /// <summary>Pacote portátil (ZIP).</summary>
     Package,
+
+    /// <summary>Gravação/importação de tabela de referência (<c>ReferenceTableLimits.MaxBytes</c>, ADR-0027).</summary>
+    ReferenceTable,
 }
 
 /// <summary>Metadado de endpoint com o tipo de limite de corpo.</summary>
@@ -33,7 +36,8 @@ public static class BodyLimits
         where TBuilder : IEndpointConventionBuilder =>
         builder.WithMetadata(new BodyLimitMetadata(kind));
 
-    public static IApplicationBuilder UseBodyLimits(this IApplicationBuilder app, DesignOptions design, GenerationOptions generation) =>
+    public static IApplicationBuilder UseBodyLimits(
+        this IApplicationBuilder app, DesignOptions design, GenerationOptions generation, Tradux.Application.ReferenceData.ReferenceTableLimits referenceTables) =>
         app.Use(async (context, next) =>
         {
             var kind = context.GetEndpoint()?.Metadata.GetMetadata<BodyLimitMetadata>()?.Kind;
@@ -47,6 +51,7 @@ public static class BodyLimits
             {
                 BodyLimitKind.Design => (design.MaxRequestBytes, "rotas que recebem XSD"),
                 BodyLimitKind.Generation => (generation.MaxRequestBytes, "a geração de XML"),
+                BodyLimitKind.ReferenceTable => (referenceTables.MaxBytes, "tabelas de referência"),
                 _ => (PackageMaxBytes, "o pacote"),
             };
 

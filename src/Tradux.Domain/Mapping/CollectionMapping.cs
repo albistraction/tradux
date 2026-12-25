@@ -35,4 +35,12 @@ public sealed class CollectionMapping
     public RuleNode? OrderByKey { get; init; }
 
     public required MappingTemplate ItemContent { get; init; }
+
+    /// <summary>
+    /// Conteúdo de um item único emitido quando a coleção (depois do filtro) não tem itens, avaliado
+    /// no escopo em volta do bloco (ADR-0027): ex.: sem itens de detalhe, um item sintetizado a partir
+    /// dos campos do cabeçalho. Nulo (padrão) = coleção vazia não emite nada.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MappingTemplate? WhenEmpty { get; init; }
 }

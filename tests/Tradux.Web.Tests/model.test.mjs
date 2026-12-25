@@ -265,6 +265,15 @@ test('edição guardada volta ao editor: mapeamento sem destino na árvore cai; 
   assert.deepEqual(fields.lookupTables, { moedas: [['BRL', 'R$']] });
 });
 
+test('edição guardada volta com a operação e o dono: versões, publicar e reativar vão para o template certo', () => {
+  const stored = JSON.parse(JSON.stringify({ current: { ...current, operation: 'emissao', owner: 'seed' }, mappings: {} }));
+  const fields = fromStoredDraft(stored);
+  assert.equal(fields.current.operation, 'emissao');
+  assert.equal(fields.current.owner, 'seed');
+  // Rascunho antigo, sem operação: cai no padrão do serviço.
+  assert.equal(fromStoredDraft({ current, mappings: {} }).current.operation, 'default');
+});
+
 // ---- Fase 8: relatório dos testes estruturais ----
 import { summarizeQuality, describeFailure, CATEGORY_LABEL } from '../../src/Tradux.Web/wwwroot/js/model/quality.js';
 
@@ -615,7 +624,9 @@ test('objeto único, campo de choice dentro de grupo e o que não tem destino vi
 });
 
 test('condição que o construtor não representa é recusada com explicação; cenário de exemplo da versão', () => {
-  assert.throws(() => conditionFromRuleNode({ $type: 'operator', operatorName: 'contains', arguments: [{ $type: 'field', path: 'a' }, { $type: 'literal', value: 'b' }] }), /contains/);
+  // "contains" virou linha do construtor (é igual a, contém, começa com…); "matches" (regex) continua fora.
+  assert.equal(conditionFromRuleNode({ $type: 'operator', operatorName: 'contains', arguments: [{ $type: 'field', path: 'a' }, { $type: 'literal', value: 'b' }] }).children[0].operator, 'contains');
+  assert.throws(() => conditionFromRuleNode({ $type: 'operator', operatorName: 'matches', arguments: [{ $type: 'field', path: 'a' }, { $type: 'literal', value: 'b' }] }), /matches/);
   const negated = conditionFromRuleNode({ $type: 'operator', operatorName: 'not', arguments: [{ $type: 'operator', operatorName: 'equals', arguments: [{ $type: 'field', path: 'a' }, { $type: 'literal', value: 1 }] }] });
   assert.equal(negated.negated, true);
   assert.equal(negated.children[0].operator, 'equals');

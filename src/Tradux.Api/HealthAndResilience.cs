@@ -21,7 +21,8 @@ public static class HealthAndResilience
     public static IServiceCollection AddTraduxHealth(this IServiceCollection services)
     {
         services.AddHealthChecks()
-            .AddCheck<MongoReadinessCheck>("mongodb", failureStatus: HealthStatus.Degraded, tags: [ReadyTag], timeout: TimeSpan.FromSeconds(2));
+            .AddCheck<MongoReadinessCheck>("mongodb", failureStatus: HealthStatus.Degraded, tags: [ReadyTag], timeout: TimeSpan.FromSeconds(2))
+            .AddCheck<SeedReadinessCheck>("templates", tags: [ReadyTag]); // carga do manifesto (ADR-0031)
         return services;
     }
 

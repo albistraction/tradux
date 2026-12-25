@@ -19,6 +19,13 @@ public sealed record SourceXmlLimits(long MaxCharacters, int MaxDepth, int MaxEl
     /// elemento. Sem teto total, um XML pequeno custaria minutos.
     /// </summary>
     public TimeSpan MaxValidationTime { get; init; } = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// Valida o XML pelo XSD de origem (padrão). Desligado só quando quem chama já validou antes de
+    /// enviar: o XML ainda precisa ser bem formado, com a raiz do contrato e dentro dos limites; o XML
+    /// gerado continua sempre validado pelo XSD de destino.
+    /// </summary>
+    public bool ValidateSchema { get; init; } = true;
 }
 
 /// <summary>Um problema do XML de origem: posição (1-based; 0 = desconhecida) e mensagem.</summary>
@@ -63,7 +70,7 @@ public static class SourceXmlReader
         var problems = new List<SourceXmlProblem>();
         var deadline = new Deadline(limits.MaxValidationTime);
         // Com extensões (ADR-0016) a validação pelo XSD vem depois, sem os elementos de extensão.
-        var extended = source.Extensions.Count > 0;
+        var extended = limits.ValidateSchema && source.Extensions.Count > 0;
         var settings = new XmlReaderSettings
         {
             DtdProcessing = DtdProcessing.Prohibit,
@@ -72,7 +79,7 @@ public static class SourceXmlReader
             IgnoreComments = true,
             IgnoreProcessingInstructions = true,
         };
-        if (!extended)
+        if (!extended && limits.ValidateSchema)
         {
             settings.ValidationType = ValidationType.Schema;
             settings.Schemas = source.SchemaSet;

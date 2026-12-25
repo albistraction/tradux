@@ -17,7 +17,7 @@ namespace Tradux.Infrastructure.MongoDb;
 /// atualização de conteúdo: a única escrita além do insert de uma versão
 /// nova é a transição de <c>status</c> para <c>superseded</c> (ADR-0003).
 /// </summary>
-public sealed class MongoTemplateSnapshotRepository : ITemplateSnapshotRepository, ITemplateCatalog
+public sealed class MongoTemplateSnapshotRepository : ITemplateSnapshotRepository, ITemplateCatalog, IReferenceTableUsage
 {
     private readonly IMongoClient _client;
     private readonly IMongoCollection<SnapshotDocument> _snapshots;
@@ -60,6 +60,11 @@ public sealed class MongoTemplateSnapshotRepository : ITemplateSnapshotRepositor
             new CreateIndexModel<SnapshotDocument>(
                 keys.Ascending(d => d.ContentHash),
                 new CreateIndexOptions { Name = "ix_content_hash" }),
+
+            // Dependentes de uma tabela de referência (ADR-0027): ativos da organização que fixam tabelas.
+            new CreateIndexModel<SnapshotDocument>(
+                keys.Ascending(d => d.OrganizationId).Ascending(d => d.Status).Ascending("referenceTablePins.name"),
+                new CreateIndexOptions { Name = "ix_org_status_reference_tables" }),
         };
 
         return _snapshots.Indexes.CreateManyAsync(models, cancellationToken);
@@ -108,6 +113,29 @@ public sealed class MongoTemplateSnapshotRepository : ITemplateSnapshotRepositor
                 new DateTimeOffset(d[SnapshotDocument.Fields.PublishedAtUtc].ToUniversalTime(), TimeSpan.Zero)))
             .OrderBy(e => e.TemplateId, StringComparer.Ordinal)
             .ThenBy(e => e.Operation, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>Ativos da organização que fixam tabelas de referência — só chave, versão e os pinos (sem conteúdo).</summary>
+    public async Task<IReadOnlyList<TemplateTablePins>> ListActivePinsAsync(string organizationId, CancellationToken cancellationToken = default)
+    {
+        var filter = Builders<SnapshotDocument>.Filter.Eq(d => d.OrganizationId, organizationId)
+            & Builders<SnapshotDocument>.Filter.Eq(d => d.Status, SnapshotDocument.ActiveStatus)
+            & Builders<SnapshotDocument>.Filter.Exists(SnapshotDocument.Fields.ReferenceTablePins)
+            & Builders<SnapshotDocument>.Filter.Ne(SnapshotDocument.Fields.ReferenceTablePins, BsonNull.Value);
+        var projection = Builders<SnapshotDocument>.Projection
+            .Include(d => d.OrganizationId)
+            .Include(d => d.TemplateId)
+            .Include(d => d.Operation)
+            .Include(d => d.SnapshotVersion)
+            .Include(d => d.ReferenceTablePins);
+        var documents = await _snapshots.Find(filter).Project<SnapshotDocument>(projection).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return documents
+            .Where(d => d.ReferenceTablePins is { Count: > 0 })
+            .Select(d => new TemplateTablePins(
+                new TemplateKey(d.OrganizationId, d.TemplateId, d.Operation),
+                d.SnapshotVersion,
+                d.ReferenceTablePins!.ToDictionary(p => p.Name, p => new Tradux.Contracts.ReferenceData.ReferenceTablePin(p.Version, p.ContentHash), StringComparer.Ordinal)))
             .ToList();
     }
 
@@ -264,6 +292,16 @@ public sealed class MongoTemplateSnapshotRepository : ITemplateSnapshotRepositor
         LookupTablesJson = JsonSerializer.Serialize(draft.Content.LookupTables, SnapshotJson.Options),
         ManifestJson = draft.Manifest is null ? null : JsonSerializer.Serialize(draft.Manifest, SnapshotJson.Options),
         ScenariosJson = draft.Scenarios.Count == 0 ? null : JsonSerializer.Serialize(draft.Scenarios, SnapshotJson.Options),
+        ReferenceTablesJson = draft.Content.ReferenceTables is { Count: > 0 } tables ? JsonSerializer.Serialize(tables, SnapshotJson.Options) : null,
+        // Pins de todas as versões de layout (ADR-0030): por tabela, a fixação mais antiga, para a republicação de
+        // dependentes ver a versão de layout desatualizada mesmo que outra já fixe a vigente.
+        ReferenceTablePins = draft.Content.LayoutVariants().SelectMany(v => v.ReferenceTables).ToList() is { Count: > 0 } pinned
+            ? pinned.GroupBy(t => t.Key, StringComparer.Ordinal).Select(g => g.MinBy(t => t.Value.Version)).OrderBy(t => t.Key, StringComparer.Ordinal)
+                .Select(t => new ReferenceTablePinDocument { Name = t.Key, Version = t.Value.Version, ContentHash = t.Value.ContentHash }).ToList()
+            : null,
+        LayoutJson = draft.Content.Layout is { } layout ? JsonSerializer.Serialize(layout, SnapshotJson.Options) : null,
+        AlternateLayoutsJson = draft.Content.AlternateLayouts is { Count: > 0 } alternates ? JsonSerializer.Serialize(alternates, SnapshotJson.Options) : null,
+        RequireLayoutIdentification = draft.Content.RequireLayoutIdentification,
         SourceSchema = draft.Content.SourceSchema is not { } source ? null : new SourceSchemaDocument
         {
             EntryPoint = source.EntryPoint,
@@ -289,11 +327,18 @@ public sealed class MongoTemplateSnapshotRepository : ITemplateSnapshotRepositor
                 ?? throw new InvalidOperationException($"Snapshot {document.Id} tem mapeamento vazio."),
             LookupTables = JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(document.LookupTablesJson, SnapshotJson.Options)!
                 .ToDictionary(t => t.Key, t => (IReadOnlyDictionary<string, string>)t.Value),
+            ReferenceTables = document.ReferenceTablesJson is null
+                ? new Dictionary<string, PinnedReferenceTable>(StringComparer.Ordinal)
+                : new Dictionary<string, PinnedReferenceTable>(
+                    JsonSerializer.Deserialize<Dictionary<string, PinnedReferenceTable>>(document.ReferenceTablesJson, SnapshotJson.Options)!, StringComparer.Ordinal),
             SourceSchema = document.SourceSchema is not { } source ? null : new SourceSchemaContent(
                 source.Files.ToDictionary(f => f.Name, f => f.Content, StringComparer.Ordinal), source.EntryPoint, source.RootElementName)
             {
                 Extensions = source.ExtensionsJson is null ? [] : JsonSerializer.Deserialize<List<Tradux.Domain.SourceContracts.SourceExtension>>(source.ExtensionsJson, SnapshotJson.Options)!,
             },
+            Layout = document.LayoutJson is null ? null : JsonSerializer.Deserialize<Tradux.Domain.Layouts.LayoutDefinition>(document.LayoutJson, SnapshotJson.Options),
+            AlternateLayouts = document.AlternateLayoutsJson is null ? null : JsonSerializer.Deserialize<List<SnapshotContent>>(document.AlternateLayoutsJson, SnapshotJson.Options),
+            RequireLayoutIdentification = document.RequireLayoutIdentification,
         },
         Manifest = document.ManifestJson is null ? null : JsonSerializer.Deserialize<SnapshotManifest>(document.ManifestJson, SnapshotJson.Options),
         Scenarios = document.ScenariosJson is null ? [] : JsonSerializer.Deserialize<List<FunctionalScenario>>(document.ScenariosJson, SnapshotJson.Options)!,

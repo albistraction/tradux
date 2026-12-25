@@ -116,6 +116,12 @@ public static class RuleExecutor
         var occurrences = 0;
         foreach (var binding in particle.Items)
         {
+            if (Compilation.TemplateCompiler.IsAttribute(binding))
+            {
+                result.Add(ExecuteBinding(binding, scope, diagnostics, xpathPrefix)); // atributo do dono: não é ramo
+                continue;
+            }
+
             var local = new List<EngineDiagnostic>();
             var resolved = ExecuteBinding(binding, scope, local, xpathPrefix);
             if (HasContent(resolved))
@@ -162,14 +168,22 @@ public static class RuleExecutor
         return result;
     }
 
+    // Atributo não dá existência a um bloco opcional que tem elementos nem escolhe ramo
+    // (ADR-0029); num elemento só de atributos, o atributo com valor é o conteúdo.
     private static bool HasContent(ResolvedItem item) => item switch
     {
+        ResolvedScalar { Element.IsAttribute: true } => false,
         ResolvedScalar scalar => scalar.Kind != ResolvedValueKind.Omitted,
-        ResolvedComplex complex => complex.Kind != ResolvedValueKind.Omitted && (complex.Children ?? []).Any(HasContent),
+        ResolvedComplex complex => complex.Kind != ResolvedValueKind.Omitted && ComplexHasContent(complex.Children ?? []),
         ResolvedCollection collection => collection.Items.Count > 0,
         ResolvedGroup group => group.Items.Any(HasContent),
         _ => false,
     };
+
+    private static bool ComplexHasContent(IReadOnlyList<ResolvedItem> children) =>
+        children.All(c => c is ResolvedScalar { Element.IsAttribute: true })
+            ? children.Any(c => c is ResolvedScalar { Kind: not ResolvedValueKind.Omitted })
+            : children.Any(HasContent);
 
     private static ResolvedScalar ExecuteScalar(
         CompiledScalarBinding binding, SourceDataTree scope, List<EngineDiagnostic> diagnostics, string xpathPrefix)
@@ -295,6 +309,13 @@ public static class RuleExecutor
                 var code = ex is RuleOperatorException rule ? rule.Code : "COLLECTION_ORDER_FAILED";
                 diagnostics.Add(EngineDiagnostic.Critical(code, $"Não foi possível ordenar a coleção '{binding.Name}': {ex.Message}", xpath));
             }
+        }
+
+        if (itemTrees.Count == 0 && binding.WhenEmpty is { } whenEmpty)
+        {
+            // Coleção vazia com conteúdo de reserva (ADR-0027): 1 item avaliado no escopo em volta.
+            ValidateCardinality(binding, 1, xpath, diagnostics);
+            return new ResolvedCollection { Name = binding.Name, Items = [ExecuteParticle(whenEmpty, scope, diagnostics, $"{xpath}[0]")] };
         }
 
         ValidateCardinality(binding, itemTrees.Count, xpath, diagnostics);

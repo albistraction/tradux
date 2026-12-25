@@ -12,7 +12,7 @@ namespace Tradux.Engine.Operators;
 /// de terceiros — são adicionados via <see cref="Register(RuleOperatorDefinition)"/>, sem alterar
 /// nada deste arquivo ("extensão segura por novos operadores C#").
 /// </summary>
-public sealed class RuleOperatorCatalog
+public sealed partial class RuleOperatorCatalog
 {
     private readonly Dictionary<string, RuleOperatorDefinition> _operators = new(StringComparer.Ordinal);
 
@@ -89,8 +89,14 @@ public sealed class RuleOperatorCatalog
         Register0(catalog, "setNull", nameof(RuleOperatorMethods.SetNull));
         Register0(catalog, "omit", nameof(RuleOperatorMethods.Omit));
 
-        // Tabelas DE-PARA (nome da tabela é literal, resolvido em tempo de compilação)
-        RegisterLookup(catalog);
+        // Tabelas DE-PARA e de referência (nome da tabela é literal, resolvido em tempo de compilação)
+        RegisterTableOperators(catalog);
+
+        // Aritmética, texto, comparação, escolha múltipla, datas e agregação sobre coleções (ADR-0027)
+        RegisterExtendedOperators(catalog);
+
+        // Contexto da requisição, cond, posição em listas, datas em formato livre e documentos (ADR-0027)
+        RegisterContextOperators(catalog);
 
         return catalog;
     }
@@ -145,34 +151,5 @@ public sealed class RuleOperatorCatalog
         var test = typeof(ScalarValues).GetMethod(nameof(ScalarValues.ToBool), BindingFlags.Public | BindingFlags.Static)!;
         catalog.Register(new RuleOperatorDefinition("ifElse", 3, 3, (_, args, _) =>
             Expression.Condition(Expression.Call(test, args[0]), Expression.Convert(args[1], typeof(object)), Expression.Convert(args[2], typeof(object)))));
-    }
-
-    private static void RegisterLookup(RuleOperatorCatalog catalog)
-    {
-        var method = Method(nameof(RuleOperatorMethods.Lookup));
-        var withDefault = Method(nameof(RuleOperatorMethods.LookupOrDefault));
-
-        // 3º argumento opcional: valor padrão quando a chave é nula ou não está na tabela.
-        catalog.Register(new RuleOperatorDefinition("lookup", 2, 3, (rawArgs, compiledArgs, context) =>
-        {
-            if (rawArgs[1] is not LiteralNode { Value: string tableName })
-            {
-                throw new NotSupportedException(
-                    "O segundo argumento de 'lookup' precisa ser um nome de tabela literal " +
-                    "(LiteralNode com string) — não uma expressão calculada.");
-            }
-
-            if (!context.LookupTables.TryGetValue(tableName, out var table))
-            {
-                throw new InvalidOperationException(
-                    $"Tabela de lookup '{tableName}' não foi registrada " +
-                    "(ver parâmetro lookupTables de TemplateCompiler.Compile).");
-            }
-
-            var tableConstant = Expression.Constant(table, typeof(IReadOnlyDictionary<string, string>));
-            return compiledArgs.Count == 3
-                ? Expression.Call(withDefault, compiledArgs[0], tableConstant, compiledArgs[2])
-                : Expression.Call(method, compiledArgs[0], tableConstant);
-        }));
     }
 }

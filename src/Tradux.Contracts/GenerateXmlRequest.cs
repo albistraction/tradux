@@ -25,4 +25,10 @@ public sealed record GenerateXmlRequest(
     /// <see cref="Version"/>.
     /// </summary>
     public IReadOnlyList<int>? CandidateVersions { get; init; }
+
+    /// <summary>Parâmetros da requisição lidos pelo operador <c>param</c> (nomes <c>[A-Za-z0-9_]{1,64}</c>).</summary>
+    public IReadOnlyDictionary<string, string>? Parameters { get; init; }
+
+    /// <summary>Versão de layout de origem a usar (ADR-0030); nula = a principal (JSON não tem como declarar a versão).</summary>
+    public string? Layout { get; init; }
 }

@@ -34,6 +34,8 @@ Regra geral: uma fase só é declarada concluída quando o **Gate** corresponden
 | 20 | Conversor gerado no padrão dos conversores do ERP (classes de serialização + ConversorHelper) | Concluída (gate cumprido em 2026-10-13) |
 | 21 | Conversor no padrão do ERP em C# puro (sem motor, sem contexto, C# 7.3) e template do município de exemplo pelo manual | Concluída (gate cumprido em 2026-10-13) |
 | 22 | Só o microsserviço: templates cadastrados e versionados pelo serviço, XML de origem → XML convertido | Implementada em 2026-11-16; aguardando revisão independente |
+| 23 | Regras sem conversor manual e editor redesenhado | Implementada (2026-11-26 a 2026-12-02); commitada em 2026-12-25 |
+| 24 | Versões de layout de um template, identificadas pelo XML | Concluída (gate cumprido em 2026-12-03, com ressalvas no ADR-0030); commitada em 2026-12-25 |
 
 ## Fase 18 — Runtime portátil (netstandard2.0) para o ERP
 
@@ -48,6 +50,51 @@ Ver ADR-0022.
    compilado em C# 12 e executado) com o mesmo resultado do motor.
 3. O teste de arquitetura protege o alvo `netstandard2.0`.
 4. A suíte `net10.0` inteira continua verde; revisão independente.
+
+## Fase 24 — Versões de layout de um template, identificadas pelo XML
+
+**Objetivo**: pedido do usuário (2026-12-03): um mesmo template aceita várias versões do layout
+(ex.: DPS 1.01 e 1.04, de notas técnicas diferentes), cada uma com XSD de origem, DE-PARA e XSD de
+destino próprios. O serviço identifica a versão no XML por regra configurável (uma ou várias
+tags), com fallback configurado no template. Genérico, não específico de um layout. ADR-0030.
+
+**Gate**:
+1. Domínio/motor: `LayoutDefinition`/`LayoutPath` (sintaxe restrita, validada) e
+   `LayoutIdentifier` em fluxo (sem DTD/resolver, limites) com testes de unidade.
+2. Aplicação: snapshot com várias versões de layout, compilação/cache, escolha
+   (identificada/desconhecida/sem declaração/exigida/pedida/JSON), gates por versão e cenário
+   identificado como a própria versão, hash e resposta antigos inalterados, fallback de
+   snapshots, pacote ida e volta, guarda das camadas. Testes de aplicação.
+3. API e MongoDB: `PUT`/`GET` da versão com `layout`/`alternateLayouts`, `?layout=`,
+   cabeçalhos `X-Source-Layout`/`X-Target-Layout`/`X-Layout-Identification`, cache frio
+   recompilando do MongoDB. Testes de integração com MongoDB real.
+4. Editor: painel "Layouts" (ativar, condições, ordem, exigir identificação, nova versão a partir
+   da atual, alternar a versão em edição), publicação e reabertura com todas as versões, rascunho
+   local; `node --test` verde e e2e com o roteiro de versões de layout.
+5. Build sem avisos, `dotnet test` verde, revisão independente (agente `reviewer`) e
+   verificação final pelo conselho.
+
+## Fase 23 — Regras sem conversor manual e editor redesenhado
+
+**Objetivo**: pedido do usuário (2026-11-26): fechar as lacunas que ainda obrigam a escrever
+conversor XML em C# à mão (regras com `if`/`switch`, contas, listas de códigos, tabelas de
+dados vindas de bancos externos, parâmetros de fora do XML), de forma genérica para qualquer
+par de XSDs — e redesenhar o editor (UX moderna, decisões de design pelo conselho). ADR-0027.
+
+**Gate**:
+1. Motor: catálogo estendido (aritmética, comparação, switch/cond, texto/regex, datas,
+   listas com sub-regra por item, documentos, contexto `param`/`now`, `fail`) com metadados
+   para o editor e testes por operador; coleção com item de reserva (`WhenEmpty`) gerando
+   ponta a ponta e preservada pelas camadas.
+2. Tabelas de referência por organização: CRUD/importação CSV-JSON/histórico/arquivamento
+   por `/v1/reference-tables`, isoladas por organização, versão fixada no snapshot (hash
+   antigo inalterado, caminho quente sem MongoDB), republicação de dependentes pelos gates
+   com `dryRun` — testes de aplicação e integração com MongoDB real.
+3. Parâmetros da requisição (`?param.<nome>=`) e instante fixável em cenários.
+4. Editor redesenhado conforme o veredito do conselho, com tela de tabelas de referência e
+   controles para os operadores novos; `node --test` verde e e2e atualizado.
+5. Build sem avisos, `dotnet test` verde, revisão independente (agente `reviewer`) e
+   verificação final pelo conselho.
 
 ## Fase 22 — O produto é só o microsserviço tradutor
 

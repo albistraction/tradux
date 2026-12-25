@@ -29,16 +29,16 @@ export function schemaChangesPanel({ report, orphans, inactive = [], selectedPat
     orphan.reason && h('div', { class: 'muted' }, orphan.reason),
     h('div', { class: 'orphan-actions' },
       orphan.suggestions.map((target) => h('button', {
-        type: 'button', class: 'primary', 'aria-label': `Mover ${orphan.path} para ${target}`, onclick: () => onMove(orphanId(orphan), target),
+        type: 'button', class: 'primary sm', 'aria-label': `Mover ${orphan.path} para ${target}`, onclick: () => onMove(orphanId(orphan), target),
       }, `Mover para ${target}`)),
       h('button', {
-        type: 'button',
+        type: 'button', class: 'sm',
         disabled: !selectedPath || !selectedAccepts(orphan),
         title: selectedPath ? `Campo selecionado: ${selectedPath}` : 'Selecione um campo na árvore de destino',
         'aria-label': `Mover ${orphan.path} para o campo selecionado`,
         onclick: () => onMove(orphanId(orphan), selectedPath),
       }, 'Mover para o campo selecionado'),
-      h('button', { type: 'button', class: 'danger', 'aria-label': `Descartar ${orphan.path}`, onclick: () => onDiscard(orphanId(orphan)) }, 'Descartar')));
+      h('button', { type: 'button', class: 'danger sm', 'aria-label': `Descartar ${orphan.path}`, onclick: () => onDiscard(orphanId(orphan)) }, 'Descartar')));
 
   const changeRow = (change) => h('li', { class: `schema-change impact-${change.impact}` },
     h('span', { class: `pill impact-${change.impact}` }, IMPACT_LABEL[change.impact] ?? change.impact),
@@ -58,29 +58,29 @@ export function schemaChangesPanel({ report, orphans, inactive = [], selectedPat
 
   return h('div', { class: 'schema-changes-panel', role: 'region', 'aria-label': 'Mudanças do XSD de destino' },
     h('div', { class: 'schema-changes-head' },
-      h('strong', {}, `Mudanças do XSD: <${report.beforeRootElementName}> anterior → <${report.afterRootElementName}> novo`),
+      h('strong', { class: 'grow' }, `Mudanças do XSD de destino: <${report.beforeRootElementName}> anterior → <${report.afterRootElementName}> novo`),
       h('span', { class: 'pill impact-Remap', id: 'schema-changes-remap' }, `${summary.remap} remapear`),
       h('span', { class: 'pill impact-Map' }, `${summary.map} mapear`),
       h('span', { class: 'pill impact-Review' }, `${summary.review} revisar`),
       h('span', { class: 'pill impact-Info' }, `${summary.info} informativo(s)`),
       h('button', {
-        type: 'button', disabled: pending > 0, onclick: onClose,
-        title: pending > 0 ? 'Resolva os mapeamentos pendentes e inativos antes' : 'Fechar o relatório',
+        type: 'button', class: 'sm', disabled: pending > 0, onclick: onClose,
+        title: pending > 0 ? 'Resolva os mapeamentos pendentes e ignorados antes' : 'Fechar o relatório',
       }, 'Fechar relatório')),
     error && h('p', { class: 'banner error', role: 'alert' }, error),
     report.changes.length === 0 && h('p', { class: 'muted' }, 'Nenhuma diferença de estrutura (só comentários/formatação mudaram).'),
     inactive.length > 0 && h('section', { id: 'inactive-mappings' },
       h('h3', {}, `Mapeamentos que o motor ignoraria (${inactive.length})`),
-      h('p', { class: 'hint' }, 'Estão dentro de um bloco que agora repete e ainda não tem a lista de origem ("for each"). Selecione o bloco e defina o "for each", ou descarte o mapeamento. A publicação fica bloqueada até resolver.'),
+      h('p', { class: 'hint' }, 'Estão dentro de um bloco que agora se repete e ainda não tem lista de origem. Selecione o bloco e escolha a lista, ou descarte o mapeamento. Só dá para publicar depois de resolver.'),
       h('ul', { class: 'orphans' }, inactive.map((item) => h('li', { class: 'orphan', 'data-path': item.path },
         h('div', {}, h('code', { class: 'path' }, item.path), ' ', h('span', { class: 'summary' }, item.summary)),
         h('div', { class: 'orphan-actions' },
-          item.block && h('button', { type: 'button', class: 'primary', 'aria-label': `Selecionar o bloco ${item.block}`, onclick: () => onSelect(item.block) },
-            `Definir "for each" em ${item.block}`),
-          h('button', { type: 'button', class: 'danger', 'aria-label': `Descartar o mapeamento de ${item.path}`, onclick: () => onDiscardMapping(item.path) }, 'Descartar')))))),
+          item.block && h('button', { type: 'button', class: 'primary sm', 'aria-label': `Selecionar o bloco ${item.block}`, onclick: () => onSelect(item.block) },
+            `Escolher a lista de ${item.block}`),
+          h('button', { type: 'button', class: 'danger sm', 'aria-label': `Descartar o mapeamento de ${item.path}`, onclick: () => onDiscardMapping(item.path) }, 'Descartar')))))),
     orphans.length > 0 && h('section', { id: 'orphans' },
       h('h3', {}, `Mapeamentos do XSD anterior para remapear (${orphans.length})`),
-      h('p', { class: 'hint' }, 'O campo não existe mais (ou mudou de tipo de nó). Mova para a sugestão, selecione outro campo na árvore e use "Mover para o campo selecionado", ou descarte. A publicação fica bloqueada até resolver todos.'),
+      h('p', { class: 'hint' }, 'O campo não existe mais (ou mudou de tipo). Mova para a sugestão, selecione outro campo na árvore e use "Mover para o campo selecionado", ou descarte. Só dá para publicar depois de resolver todos.'),
       h('ul', { class: 'orphans' }, orphans.map(orphanRow))),
     groups);
 }

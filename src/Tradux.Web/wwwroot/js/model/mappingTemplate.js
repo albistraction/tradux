@@ -108,6 +108,12 @@ function buildContent(node, mappings, active = true, content = emptyContent()) {
       const filter = toConditionRuleNode(forEach.filter);
       if (filter) collection.filter = filter;
       if (forEach.orderBy) collection.orderByKey = toRuleNode(forEach.orderBy);
+      // Lista vazia (após o filtro): um item com estes campos, lidos no escopo do pai.
+      if (forEach.whenEmpty && Object.keys(forEach.whenEmpty).length > 0) {
+        const whenEmpty = buildContent(child, forEach.whenEmpty, !isChoiceContent(child), emptyContent());
+        if (hasAnyMapping(whenEmpty)) collection.whenEmpty = whenEmpty;
+      }
+
       content.collections.push(collection);
     } else {
       // Complexo obrigatório sob pai ativo é sempre emitido — mesmo sem
@@ -137,7 +143,7 @@ export function mappingsFromTemplate(root, template) {
   const mappings = {};
   const problems = [];
 
-  const visit = (node, content) => {
+  const visit = (node, content, into = mappings) => {
     const children = contentChildren(node);
     const byName = (name, accept) => children.find((c) => c.name === name && c.mappable !== false && accept(c));
 
@@ -149,7 +155,7 @@ export function mappingsFromTemplate(root, template) {
       }
 
       try {
-        mappings[target.path] = scalarFromTemplate(mapping);
+        into[target.path] = scalarFromTemplate(mapping);
       } catch (e) {
         problems.push(`${target.path}: ${e.message}`);
       }
@@ -162,7 +168,7 @@ export function mappingsFromTemplate(root, template) {
         continue;
       }
 
-      visit(target, complex.content);
+      visit(target, complex.content, into);
     }
 
     for (const collection of content?.collections ?? []) {
@@ -181,8 +187,14 @@ export function mappingsFromTemplate(root, template) {
         problems.push(`${target.path}: ${e.message}`);
       }
 
-      mappings[target.path] = { forEach };
-      visit(target, collection.itemContent);
+      if (collection.whenEmpty) {
+        const whenEmpty = {};
+        visit(target, collection.whenEmpty, whenEmpty);
+        if (Object.keys(whenEmpty).length > 0) forEach.whenEmpty = whenEmpty;
+      }
+
+      into[target.path] = { forEach };
+      visit(target, collection.itemContent, into);
     }
   };
 

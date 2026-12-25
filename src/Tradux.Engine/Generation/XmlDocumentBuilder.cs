@@ -27,15 +27,6 @@ public static class XmlDocumentBuilder
     {
         var ns = schema.TargetNamespace is { Length: > 0 } tns ? XNamespace.Get(tns) : XNamespace.None;
         var root = new XElement(ns + schema.RootElementName);
-
-        foreach (var attribute in schema.Attributes)
-        {
-            if (attribute.FixedValue is not null)
-            {
-                root.SetAttributeValue(attribute.Name, attribute.FixedValue);
-            }
-        }
-
         AppendItems(root, ns, rootItems, "/" + schema.RootElementName, diagnostics);
 
         return new XDocument(new XDeclaration("1.0", "utf-8", null), root);
@@ -86,39 +77,19 @@ public static class XmlDocumentBuilder
     private static void AppendScalar(
         XElement parent, XNamespace ns, ResolvedScalar scalar, string xpath, List<EngineDiagnostic> diagnostics)
     {
-        if (scalar.Kind == ResolvedValueKind.Omitted)
+        // Atributo não tem xsi:nil: nulo é ausência (ADR-0029).
+        if (scalar.Kind == ResolvedValueKind.Omitted || (scalar.Element.IsAttribute && scalar.Kind == ResolvedValueKind.ExplicitNil))
         {
             return;
         }
 
-        var element = new XElement(ns + scalar.Name);
-
         if (scalar.Kind == ResolvedValueKind.ExplicitNil)
         {
-            element.SetAttributeValue(XsiNamespace + "nil", "true");
+            parent.Add(new XElement(ns + scalar.Name, new XAttribute(XsiNamespace + "nil", "true")));
+            return;
         }
-        else if (XsdScalarText.TryFormat(scalar.Element.ScalarType, scalar.Element.Facets.FractionDigits, scalar.Value!, out var text))
-        {
-            // Valor que faria o pattern do XSD rodar sem fim: falha aqui, sem
-            // chegar ao validador (que não tem timeout próprio).
-            if (scalar.Element.Facets.PatternSteps.Count > 0 && !Validation.PatternGuard.CompletesInTime(text, scalar.Element.Facets.PatternSteps))
-            {
-                if (Validation.GenerationDeadline.Expired && diagnostics.Any(d => d.Code == EngineDiagnosticCodes.XsdValidationTimeout))
-                {
-                    return; // prazo esgotado: um diagnóstico basta
-                }
 
-                diagnostics.Add(EngineDiagnostic.Critical(
-                    EngineDiagnosticCodes.XsdValidationTimeout,
-                    $"A verificação do pattern do elemento '{scalar.Name}' excedeu o tempo limite.",
-                    $"{xpath}/{scalar.Name}",
-                    suggestion: "Simplifique o pattern do schema de destino (evite repetições aninhadas ou alternativas sobrepostas)."));
-                return;
-            }
-
-            element.Value = text;
-        }
-        else
+        if (!XsdScalarText.TryFormat(scalar.Element.ScalarType, scalar.Element.Facets.FractionDigits, scalar.Value!, out var text))
         {
             diagnostics.Add(EngineDiagnostic.Critical(
                 "VALUE_CONVERSION_FAILED",
@@ -129,6 +100,30 @@ public static class XmlDocumentBuilder
             return;
         }
 
-        parent.Add(element);
+        // Valor que faria o pattern do XSD rodar sem fim: falha aqui, sem
+        // chegar ao validador (que não tem timeout próprio).
+        if (scalar.Element.Facets.PatternSteps.Count > 0 && !Validation.PatternGuard.CompletesInTime(text, scalar.Element.Facets.PatternSteps))
+        {
+            if (Validation.GenerationDeadline.Expired && diagnostics.Any(d => d.Code == EngineDiagnosticCodes.XsdValidationTimeout))
+            {
+                return; // prazo esgotado: um diagnóstico basta
+            }
+
+            diagnostics.Add(EngineDiagnostic.Critical(
+                EngineDiagnosticCodes.XsdValidationTimeout,
+                $"A verificação do pattern do elemento '{scalar.Name}' excedeu o tempo limite.",
+                $"{xpath}/{scalar.Name}",
+                suggestion: "Simplifique o pattern do schema de destino (evite repetições aninhadas ou alternativas sobrepostas)."));
+            return;
+        }
+
+        if (scalar.Element.IsAttribute)
+        {
+            // Atributos sem namespace (attributeFormDefault="unqualified", o padrão do XSD).
+            parent.SetAttributeValue(scalar.Name[SchemaElement.AttributePrefix.Length..], text);
+            return;
+        }
+
+        parent.Add(new XElement(ns + scalar.Name, text));
     }
 }

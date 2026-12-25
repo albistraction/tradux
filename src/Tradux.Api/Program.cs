@@ -15,12 +15,12 @@ builder.Services.AddTraduxSecurity();
 builder.Services.AddTraduxObservability(builder.Configuration);
 builder.Services.AddTraduxHealth();
 
-// A política de CORS vale só para o que o editor usa (/v1/design/* e /v1/templates);
+// A política de CORS vale só para o que o editor usa (/v1/design/*, /v1/templates e /v1/reference-tables);
 // a credencial vai no cabeçalho (nunca cookie — sem CSRF).
 var editorOrigins = builder.Configuration.Section<EditorCorsOptions>(EditorCorsOptions.SectionName).AllowedOrigins;
 builder.Services.AddCors(options => options.AddPolicy(
     DesignEndpoints.CorsPolicy,
-    policy => policy.WithOrigins(editorOrigins).WithMethods("GET", "POST", "PUT").WithHeaders("Content-Type", "Authorization", "X-Api-Key")));
+    policy => policy.WithOrigins(editorOrigins).WithMethods("GET", "POST", "PUT", "DELETE").WithHeaders("Content-Type", "Authorization", "X-Api-Key", AssistantEndpoints.KeyHeader)));
 
 var app = builder.Build();
 
@@ -39,18 +39,30 @@ app.UseExceptionHandler(new ExceptionHandlerOptions
     },
 });
 
-app.UseBodyLimits(app.Services.GetRequiredService<DesignOptions>(), app.Services.GetRequiredService<GenerationOptions>());
+app.UseBodyLimits(
+    app.Services.GetRequiredService<DesignOptions>(),
+    app.Services.GetRequiredService<GenerationOptions>(),
+    app.Services.GetRequiredService<Tradux.Application.ReferenceData.ReferenceTableLimits>());
 
 app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapOpenApi().AllowAnonymous();
+// Modo (ADR-0031): Runtime só converte e consulta versões — os templates chegam pelo manifesto
+// de deploy; Authoring (padrão) é o serviço completo, com o editor e a publicação.
+var mode = Deployment.Mode(app.Configuration);
 app.MapTraduxGenerationEndpoints();
-app.MapTraduxServiceEndpoints();
-app.MapTraduxDesignEndpoints();
-app.MapTraduxAdministrationEndpoints();
-app.MapTraduxKnowledgeEndpoints();
-app.MapTraduxSchemaChangeEndpoints();
+app.MapTraduxServiceEndpoints(authoring: mode == DeploymentMode.Authoring);
+if (mode == DeploymentMode.Authoring)
+{
+    app.MapTraduxReferenceTableEndpoints();
+    app.MapTraduxDesignEndpoints();
+    app.MapTraduxAssistantEndpoints();
+    app.MapTraduxAdministrationEndpoints();
+    app.MapTraduxKnowledgeEndpoints();
+    app.MapTraduxSchemaChangeEndpoints();
+}
+
 app.MapTraduxHealth();
 
 app.Run();

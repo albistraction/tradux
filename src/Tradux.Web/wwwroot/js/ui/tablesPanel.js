@@ -1,17 +1,19 @@
-// Tabelas DE-PARA do template (operador lookup): linhas [de, para] editáveis,
-// com aviso de chave repetida. Só h()/textContent.
+// Tabelas deste template (DE-PARA de duas colunas, legado do operador
+// "traduzir por tabela"). Tabelas compartilhadas e com várias colunas ficam em
+// "Tabelas de referência". Só h()/textContent.
 
 import { h } from './dom.js';
+import { icon } from './icons.js';
 import { duplicateKeys } from '../model/lookupTables.js';
 
 /**
- * props: { tables ({ nome: [[de, para], ...] }), onRows(name, rowsOf(rows) → rows),
- *          onDelete(name), onCreate(name) }
+ * props: { tables ({ nome: [[de, para], ...] }), onRows(name, rowsOf(rows) → rows), onDelete(name), onCreate(name), onPromote(name)? }
  */
-export function tablesPanel({ tables, onRows, onDelete, onCreate }) {
+export function tablesPanel({ tables, onRows, onDelete, onCreate, onPromote }) {
   const names = Object.keys(tables);
-  return [
-    names.length === 0 && h('p', { class: 'muted' }, 'Nenhuma tabela. Tabelas DE-PARA traduzem códigos (operador lookup).'),
+  return h('div', { class: 'stack', id: 'tables-panel' },
+    h('p', { class: 'hint' }, 'Tabelas DE-PARA guardadas só neste template (código de → código para). Para tabelas compartilhadas, com várias colunas ou atualizadas por outro sistema, use Tabelas de referência.'),
+    names.length === 0 && h('p', { class: 'muted' }, 'Nenhuma tabela neste template.'),
     names.map((name) => {
       const rows = tables[name];
       const duplicates = duplicateKeys(rows);
@@ -19,23 +21,22 @@ export function tablesPanel({ tables, onRows, onDelete, onCreate }) {
       return h('details', { class: 'lookup-table', open: true },
         h('summary', {}, `${name} (${rows.length})`),
         h('table', {},
-          h('thead', {}, h('tr', {}, h('th', {}, 'De'), h('th', {}, 'Para'), h('th', {}, ''))),
+          h('thead', {}, h('tr', {}, h('th', {}, 'De'), h('th', {}, 'Para'), h('th', {}, h('span', { class: 'visually-hidden' }, 'Remover')))),
           h('tbody', {}, rows.map(([key, value], i) => h('tr', {},
             h('td', {}, h('input', {
-              value: key, 'aria-label': `De (linha ${i + 1})`, class: duplicates.has(key) ? 'invalid' : null,
+              value: key, 'aria-label': `De (linha ${i + 1})`, class: duplicates.has(key) ? 'invalid' : null, 'aria-invalid': duplicates.has(key) ? 'true' : null,
               oninput: (e) => setCell(i, 0, e.target.value),
             })),
-            h('td', {}, h('input', {
-              value, 'aria-label': `Para (linha ${i + 1})`,
-              oninput: (e) => setCell(i, 1, e.target.value),
-            })),
+            h('td', {}, h('input', { value, 'aria-label': `Para (linha ${i + 1})`, oninput: (e) => setCell(i, 1, e.target.value) })),
             h('td', {}, h('button', {
-              type: 'button', class: 'link danger', 'aria-label': `Remover linha ${i + 1}`,
+              type: 'button', class: 'quiet icon-only', 'aria-label': `Remover linha ${i + 1}`,
               onclick: () => onRows(name, (r) => r.filter((_, j) => j !== i)),
-            }, '✕')))))),
-        duplicates.size > 0 && h('p', { class: 'warning' }, `Chave repetida: ${[...duplicates].join(', ')}.`),
-        h('button', { type: 'button', class: 'link', onclick: () => onRows(name, (r) => [...r, ['', '']]) }, '+ linha'),
-        h('button', { type: 'button', class: 'link danger', onclick: () => onDelete(name) }, 'excluir tabela'));
+            }, icon('x', 'sm'))))))),
+        duplicates.size > 0 && h('p', { class: 'warning' }, icon('alert', 'sm'), ` Chave repetida: ${[...duplicates].join(', ')}.`),
+        h('div', { class: 'row' },
+          h('button', { type: 'button', class: 'link', onclick: () => onRows(name, (r) => [...r, ['', '']]) }, '+ linha'),
+          onPromote && h('button', { type: 'button', class: 'link', onclick: () => onPromote(name) }, 'copiar para Tabelas de referência'),
+          h('button', { type: 'button', class: 'link danger', onclick: () => onDelete(name) }, 'excluir tabela')));
     }),
     h('form', {
       class: 'inline-form',
@@ -46,6 +47,5 @@ export function tablesPanel({ tables, onRows, onDelete, onCreate }) {
       },
     },
     h('input', { name: 'table-name', placeholder: 'nome da tabela', 'aria-label': 'Nome da nova tabela DE-PARA' }),
-    h('button', { type: 'submit' }, 'Criar tabela')),
-  ];
+    h('button', { type: 'submit' }, 'Criar tabela')));
 }

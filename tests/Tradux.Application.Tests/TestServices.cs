@@ -18,16 +18,18 @@ namespace Tradux.Application.Tests;
 /// </summary>
 internal sealed class TestServices
 {
-    public TestServices(InMemorySnapshotRepository? repository = null, RuleOperatorCatalog? operators = null, GenerationLimits? limits = null)
+    public TestServices(InMemorySnapshotRepository? repository = null, RuleOperatorCatalog? operators = null, GenerationLimits? limits = null, TimeProvider? time = null)
     {
         Repository = repository ?? new InMemorySnapshotRepository();
         Compiler = new SnapshotCompiler(operators);
         Cache = new CompiledSnapshotCache(Repository, Compiler);
         Snapshots = new CacheRefreshingSnapshotRepository(Repository, Cache);
-        Generation = new XmlGenerationService(Cache, limits: limits);
-        Publication = new ContentPublicationService(Snapshots, Compiler, Audit, limits);
-        Layered = new LayeredTemplateService(Layers, Bindings, Updates, Snapshots, Audit, Compiler, limits);
+        Generation = new XmlGenerationService(Cache, limits: limits, time: time);
+        Publication = new ContentPublicationService(Snapshots, Compiler, Audit, limits, ReferenceTableStore, Ownership);
+        Layered = new LayeredTemplateService(Layers, Bindings, Updates, Snapshots, Audit, Compiler, limits, ReferenceTableStore, Ownership);
         Packages = new PackageService(Snapshots, Layers, Bindings, Layered, Publication, Audit);
+        Seeding = new Seeding.TemplateSeedService(Snapshots, Ownership, Packages, Layered, Audit);
+        ReferenceTables = new ReferenceData.ReferenceTableService(ReferenceTableStore, Repository, Snapshots, Publication, Layered, Audit);
     }
 
     /// <summary>Repositório interno (contadores de leitura, ganchos de concorrência).</summary>
@@ -43,6 +45,16 @@ internal sealed class TestServices
     public InMemoryUpdateRepository Updates { get; } = new();
 
     public InMemoryAuditSink Audit { get; } = new();
+
+    /// <summary>Dono de cada template (ADR-0031).</summary>
+    public InMemoryTemplateOwnershipStore Ownership { get; } = new();
+
+    public Seeding.TemplateSeedService Seeding { get; }
+
+    /// <summary>Tabelas de referência da organização (ADR-0027).</summary>
+    public InMemoryReferenceTableStore ReferenceTableStore { get; } = new();
+
+    public ReferenceData.ReferenceTableService ReferenceTables { get; }
 
     public SnapshotCompiler Compiler { get; }
 

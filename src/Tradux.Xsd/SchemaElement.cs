@@ -9,7 +9,13 @@ namespace Tradux.Xsd;
 /// </summary>
 public sealed class SchemaElement
 {
+    /// <summary>Prefixo do nome de um atributo tratado como campo (ADR-0029): <c>@versao</c>.</summary>
+    public const string AttributePrefix = "@";
+
     public required string Name { get; init; }
+
+    /// <summary>Atributo do elemento dono (nome "@x"), não elemento filho.</summary>
+    public bool IsAttribute => Name.StartsWith(AttributePrefix, StringComparison.Ordinal);
     public required Cardinality Cardinality { get; init; }
     public required Nillability Nillability { get; init; }
     public required SchemaScalarType ScalarType { get; init; }

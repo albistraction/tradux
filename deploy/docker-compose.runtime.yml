@@ -1,0 +1,11 @@
+# Produção em modo Runtime (ADR-0031): só converte; os templates vêm do manifesto de deploy
+# (deploy/templates/templates.json + os pacotes .traduxpkg ao lado), carregados ao subir pelos
+# mesmos gates da publicação. Nenhuma rota muda template; sem editor.
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.runtime.yml --env-file deploy/.env up --build api mongo
+services:
+  api:
+    environment:
+      Tradux__Mode: "Runtime"
+      Tradux__Seed__Manifest: "/templates/templates.json"
+    volumes:
+      - ./templates:/templates:ro

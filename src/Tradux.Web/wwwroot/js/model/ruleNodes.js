@@ -70,7 +70,16 @@ export function validate(spec, operators, where = 'valor') {
           problems.push(`${label}: "${node.name}" espera ${expected} argumento(s), recebeu ${count}.`);
         }
 
-        (node.args ?? []).forEach((arg, i) => visit(arg, `${label} › ${node.name} › ${parameterName(op, i)}`));
+        (node.args ?? []).forEach((arg, i) => {
+          const where = `${label} › ${node.name} › ${parameterName(op, i)}`;
+          const kind = parameterAt(op, i).kind;
+          if ((kind === 'LookupTable' || kind === 'TableColumn') && arg?.kind === 'literal' && !arg.value) {
+            problems.push(`${where}: escolha ${kind === 'LookupTable' ? 'a tabela' : 'a coluna'}.`);
+            return;
+          }
+
+          visit(arg, where);
+        });
         break;
       }
       default:
@@ -82,24 +91,59 @@ export function validate(spec, operators, where = 'valor') {
   return problems;
 }
 
-/** Nome do i-ésimo parâmetro (o último se repete nos variádicos). */
+/** Tamanho do grupo de parâmetros que se repete juntos (2 = pares caso/resultado do switch). */
+const repeatGroup = (op) => Math.max(1, op.repeatGroupSize ?? ({ switch: 2, cond: 2 })[op.name] ?? 1);
+
+/** Nome do i-ésimo parâmetro (o último se repete nos variádicos; em grupos, "caso 2", "resultado 2"). */
 export function parameterName(op, index) {
   const params = op.parameters ?? [];
   if (params.length === 0) return `arg${index + 1}`;
   if (index < params.length) return params[index].name;
-  return op.repeatsLastParameter ? `${params[params.length - 1].name} ${index + 1}` : `arg${index + 1}`;
+  if (!op.repeatsLastParameter) return `arg${index + 1}`;
+  const size = repeatGroup(op);
+  if (size > 1 && params.length >= size) {
+    const first = params.length - size;
+    const offset = index - first;
+    return `${params[first + (offset % size)].name} ${Math.floor(offset / size) + 1}`;
+  }
+
+  return `${params[params.length - 1].name} ${index + 1}`;
 }
 
 /** Parâmetro (metadados) do i-ésimo argumento. */
 export function parameterAt(op, index) {
   const params = op.parameters ?? [];
   if (index < params.length) return params[index];
-  return op.repeatsLastParameter && params.length > 0 ? params[params.length - 1] : { name: `arg${index + 1}`, kind: 'Any' };
+  if (!op.repeatsLastParameter || params.length === 0) return { name: `arg${index + 1}`, kind: 'Any' };
+  const size = repeatGroup(op);
+  if (size > 1 && params.length >= size) {
+    const first = params.length - size;
+    return params[first + ((index - first) % size)];
+  }
+
+  return params[params.length - 1];
 }
 
-/** Argumentos iniciais para um operador recém-escolhido (tabela de lookup já como literal). */
+/** Valor inicial de um argumento pelo tipo do parâmetro (tabela e coluna são sempre texto fixo). */
+export function initialArgument(param, lookupTableNames = []) {
+  switch (param?.kind) {
+    case 'LookupTable': return literal(lookupTableNames[0] ?? '');
+    case 'TableColumn':
+    case 'Character': return literal('');
+    case 'Number':
+    case 'Integer': return param.name && /casas|tamanho|dias|meses|posição|parte/i.test(param.name) ? literal(0) : field('');
+    default: return field('');
+  }
+}
+
+/**
+ * Argumentos iniciais para um operador recém-escolhido (tabela de lookup já como literal):
+ * só os obrigatórios — os opcionais (padrão, filtro, separador…) o autor acrescenta.
+ */
 export function initialArguments(op, lookupTableNames = []) {
-  const count = Math.max(op.minArguments, Math.min(op.parameters?.length ?? 0, op.maxArguments ?? Infinity));
-  return Array.from({ length: count }, (_, i) =>
-    parameterAt(op, i).kind === 'LookupTable' ? literal(lookupTableNames[0] ?? '') : field(''));
+  const count = Math.max(op.minArguments ?? 0, 0);
+  return Array.from({ length: count }, (_, i) => {
+    const param = parameterAt(op, i);
+    return param.kind === 'LookupTable' || param.kind === 'TableColumn' ? initialArgument(param, lookupTableNames) : field('');
+  });
 }

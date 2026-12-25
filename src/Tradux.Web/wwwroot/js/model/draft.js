@@ -176,6 +176,10 @@ export function validateDraft(root, mappings, operators) {
     if (entry.forEach) {
       if (!entry.forEach.collectionPath) problems.push(`${label} › for each: escolha a coleção de origem.`);
       if (entry.forEach.filter) problems.push(...validateCondition(entry.forEach.filter, operators, `${label} › filtro`));
+      for (const [innerPath, inner] of Object.entries(entry.forEach.whenEmpty ?? {})) {
+        const innerLabel = `${label} › lista vazia › ${findDestination(root, innerPath)?.name ?? innerPath}`;
+        if (inner?.value) problems.push(...validate(inner.value, operators, innerLabel));
+      }
     }
   }
 
@@ -187,7 +191,8 @@ export function summarize(entry) {
   if (!entry) return '';
   if (entry.forEach) {
     const filter = describeCondition(entry.forEach.filter);
-    return `para cada item de ${entry.forEach.collectionPath || '?'}${filter ? ` onde ${filter}` : ''}`;
+    const empty = Object.keys(entry.forEach.whenEmpty ?? {}).length > 0 ? '; lista vazia gera um item' : '';
+    return `para cada item de ${entry.forEach.collectionPath || '?'}${filter ? ` onde ${filter}` : ''}${empty}`;
   }
 
   if (!entry.value) return '';

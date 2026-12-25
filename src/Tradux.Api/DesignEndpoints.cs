@@ -96,6 +96,18 @@ public static class DesignEndpoints
     {
         try
         {
+            // ?param.<nome>=<valor> prevalece sobre "parameters" do corpo.
+            if (TemplateRequests.QueryParameters(http.Request) is { } query)
+            {
+                var merged = new Dictionary<string, string>(request.Parameters ?? new Dictionary<string, string>(), StringComparer.Ordinal);
+                foreach (var (name, value) in query)
+                {
+                    merged[name] = value;
+                }
+
+                request = request with { Parameters = merged };
+            }
+
             return TypedResults.Ok(await service.TestAsync(request, http.Principal(), cancellationToken));
         }
         catch (ArgumentException ex)

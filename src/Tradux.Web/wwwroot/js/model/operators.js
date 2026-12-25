@@ -21,13 +21,23 @@ export const HIDDEN_VALUE_OPERATORS = new Set(['constant', 'copy']);
 
 /** Operadores de uma linha de condição; unários não têm "valor". */
 export const CLAUSE_OPERATORS = [
-  { name: 'equals', label: '=' },
-  { name: 'notEquals', label: '≠' },
-  { name: 'greaterThan', label: '>' },
-  { name: 'lessThan', label: '<' },
-  { name: 'isEmpty', label: 'está vazio', unary: true },
-  { name: 'notEmpty', label: 'está preenchido', unary: true },
+  { name: 'equals', label: '=', text: 'é igual a' },
+  { name: 'notEquals', label: '≠', text: 'é diferente de' },
+  { name: 'greaterThan', label: '>', text: 'é maior que' },
+  { name: 'greaterOrEqual', label: '≥', text: 'é maior ou igual a' },
+  { name: 'lessThan', label: '<', text: 'é menor que' },
+  { name: 'lessOrEqual', label: '≤', text: 'é menor ou igual a' },
+  { name: 'contains', label: 'contém', text: 'contém' },
+  { name: 'startsWith', label: 'começa com', text: 'começa com' },
+  { name: 'endsWith', label: 'termina com', text: 'termina com' },
+  { name: 'isEmpty', label: 'está vazio', text: 'está vazio', unary: true },
+  { name: 'notEmpty', label: 'está preenchido', text: 'está preenchido', unary: true },
 ];
+
+/** Linhas de condição que o catálogo carregado conhece (sem catálogo, todas). */
+export const clauseOperatorsFor = (catalog) => (catalog?.length
+  ? CLAUSE_OPERATORS.filter((o) => catalog.some((c) => c.name === o.name))
+  : CLAUSE_OPERATORS);
 
 const CLAUSES = new Map(CLAUSE_OPERATORS.map((o) => [o.name, o]));
 

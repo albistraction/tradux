@@ -1,0 +1,166 @@
+/* Tokens do editor Tradux: cor (claro/escuro), tipo, espaço, forma.
+
+   Tema: shadcn/ui "neutral" (https://ui.shadcn.com/docs/theming), com os valores OKLCH do
+   tema mapeados para os papéis do editor (background, card, muted, accent, border, input,
+   primary, ring, destructive). Raio base 0.625rem. Fonte Geist e Geist Mono (SIL OFL 1.1,
+   fonts/OFL-Geist.txt), auto-hospedadas: a CSP do editor só permite a própria origem. */
+
+@font-face {
+  font-family: "Geist";
+  src: url("../fonts/Geist-wght.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("../fonts/GeistMono-wght.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+
+  --paper: oklch(1 0 0);                 /* background */
+  --surface: oklch(1 0 0);               /* card */
+  --surface-sunken: oklch(0.985 0 0);
+  --surface-hover: oklch(0.97 0 0);      /* accent */
+  --band: oklch(0.985 0 0);
+  --band-line: oklch(0.97 0 0);
+  --line: oklch(0.922 0 0);              /* border */
+  --line-strong: oklch(0.87 0 0);        /* input */
+  --ink: oklch(0.145 0 0);               /* foreground */
+  --ink-muted: oklch(0.556 0 0);         /* muted-foreground */
+  --pine: oklch(0.205 0 0);              /* primary */
+  --pine-hover: oklch(0.205 0 0 / 0.9);
+  --pine-weak: oklch(0.97 0 0);          /* accent */
+  --on-pine: oklch(0.985 0 0);           /* primary-foreground */
+  --indigo: oklch(0.205 0 0);            /* origem: mesma tinta, fonte mono */
+  --indigo-weak: oklch(0.97 0 0);
+  --mark: oklch(0.922 0 0);
+  --mark-soft: oklch(0.922 0 0);
+  --on-mark: oklch(0.145 0 0);
+  --ring: oklch(0.708 0 0);
+  --ok: oklch(0.527 0.154 150.069);
+  --ok-weak: oklch(0.982 0.018 155.826);
+  --pending: oklch(0.555 0.163 48.998);
+  --pending-weak: oklch(0.987 0.022 95.277);
+  --danger: oklch(0.577 0.245 27.325);   /* destructive */
+  --danger-weak: oklch(0.971 0.013 17.38);
+  --info-weak: oklch(0.97 0 0);
+  --diff-add: oklch(0.982 0.018 155.826);
+  --diff-del: oklch(0.971 0.013 17.38);
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --shadow-2: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+  --shadow-pop: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1), 0 0 0 1px var(--line);
+  --scrim: rgb(0 0 0 / 0.5);
+
+  --font-ui: "Geist", ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+  --font-display: var(--font-ui);
+  --font-mono: "Geist Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 30px;
+
+  --s1: 2px;
+  --s2: 4px;
+  --s3: 8px;
+  --s4: 12px;
+  --s5: 16px;
+  --s6: 24px;
+  --s7: 32px;
+  --s8: 48px;
+
+  /* --radius 0.625rem: md = radius - 2px (controles), lg = radius (painéis), sm = radius - 4px. */
+  --r-control: 8px;
+  --r-panel: 10px;
+  --r-chip: 6px;
+
+  --control-h: 36px;
+  --control-h-sm: 32px;
+  --row-h: 28px;
+  /* Foco do shadcn: borda na cor ring + halo de 3px em ring/50. */
+  --focus: 0 0 0 3px color-mix(in oklch, var(--ring) 50%, transparent);
+  --test-h: 340px;
+  --pane-source: 24%;
+  --pane-rule: 38%;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: oklch(0.145 0 0);
+  --surface: oklch(0.205 0 0);
+  --surface-sunken: oklch(0.145 0 0);
+  --surface-hover: oklch(0.269 0 0);
+  --band: oklch(0.185 0 0);
+  --band-line: oklch(0.269 0 0);
+  --line: oklch(1 0 0 / 10%);
+  --line-strong: oklch(1 0 0 / 15%);
+  --ink: oklch(0.985 0 0);
+  --ink-muted: oklch(0.708 0 0);
+  --pine: oklch(0.922 0 0);
+  --pine-hover: oklch(0.922 0 0 / 0.9);
+  --pine-weak: oklch(0.269 0 0);
+  --on-pine: oklch(0.205 0 0);
+  --indigo: oklch(0.922 0 0);
+  --indigo-weak: oklch(0.269 0 0);
+  --mark: oklch(0.371 0 0);
+  --mark-soft: oklch(0.371 0 0);
+  --on-mark: oklch(0.985 0 0);
+  --ring: oklch(0.556 0 0);
+  --ok: oklch(0.723 0.219 149.579);
+  --ok-weak: oklch(0.266 0.065 152.934);
+  --pending: oklch(0.828 0.189 84.429);
+  --pending-weak: oklch(0.279 0.077 45.635);
+  --danger: oklch(0.704 0.191 22.216);
+  --danger-weak: oklch(0.258 0.092 26.042);
+  --info-weak: oklch(0.269 0 0);
+  --diff-add: oklch(0.266 0.065 152.934);
+  --diff-del: oklch(0.258 0.092 26.042);
+  --shadow-pop: 0 4px 6px -1px rgb(0 0 0 / 0.3), 0 2px 4px -2px rgb(0 0 0 / 0.3), 0 0 0 1px var(--line);
+  --scrim: rgb(0 0 0 / 0.6);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: oklch(0.145 0 0);
+    --surface: oklch(0.205 0 0);
+    --surface-sunken: oklch(0.145 0 0);
+    --surface-hover: oklch(0.269 0 0);
+    --band: oklch(0.185 0 0);
+    --band-line: oklch(0.269 0 0);
+    --line: oklch(1 0 0 / 10%);
+    --line-strong: oklch(1 0 0 / 15%);
+    --ink: oklch(0.985 0 0);
+    --ink-muted: oklch(0.708 0 0);
+    --pine: oklch(0.922 0 0);
+    --pine-hover: oklch(0.922 0 0 / 0.9);
+    --pine-weak: oklch(0.269 0 0);
+    --on-pine: oklch(0.205 0 0);
+    --indigo: oklch(0.922 0 0);
+    --indigo-weak: oklch(0.269 0 0);
+    --mark: oklch(0.371 0 0);
+    --mark-soft: oklch(0.371 0 0);
+    --on-mark: oklch(0.985 0 0);
+    --ring: oklch(0.556 0 0);
+    --ok: oklch(0.723 0.219 149.579);
+    --ok-weak: oklch(0.266 0.065 152.934);
+    --pending: oklch(0.828 0.189 84.429);
+    --pending-weak: oklch(0.279 0.077 45.635);
+    --danger: oklch(0.704 0.191 22.216);
+    --danger-weak: oklch(0.258 0.092 26.042);
+    --info-weak: oklch(0.269 0 0);
+    --diff-add: oklch(0.266 0.065 152.934);
+    --diff-del: oklch(0.258 0.092 26.042);
+    --shadow-pop: 0 4px 6px -1px rgb(0 0 0 / 0.3), 0 2px 4px -2px rgb(0 0 0 / 0.3), 0 0 0 1px var(--line);
+    --scrim: rgb(0 0 0 / 0.6);
+  }
+}

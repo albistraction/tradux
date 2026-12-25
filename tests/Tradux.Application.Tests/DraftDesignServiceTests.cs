@@ -19,11 +19,15 @@ public class DraftDesignServiceTests
     };
 
     [Fact]
-    public void Lists_the_26_operators_with_categories_and_parameters()
+    public void Lists_every_catalog_operator_with_categories_and_parameters()
     {
         var operators = _service.ListOperators();
 
-        Assert.Equal(26, operators.Count); // 24 da seção 13 + ifElse e truncate (Fase 21)
+        // 24 da seção 13 + ifElse e truncate (Fase 21) + os da ADR-0027 (tabelas, contexto…): o catálogo inteiro, sem exceção.
+        Assert.True(operators.Count >= 26);
+        Assert.Equal(Engine.Operators.RuleOperatorCatalog.CreateDefault().Describe().Count, operators.Count);
+        Assert.Equal("LookupTable", Assert.Single(operators, o => o.Name == "lookupColumn").Parameters[1].Kind);
+        Assert.Equal("Boolean", Assert.Single(operators, o => o.Name == "inTable").Result);
         var concat = Assert.Single(operators, o => o.Name == "concat");
         Assert.Equal("Texto", concat.Category);
         Assert.Null(concat.MaxArguments);

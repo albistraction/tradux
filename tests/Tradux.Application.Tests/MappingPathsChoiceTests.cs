@@ -26,6 +26,10 @@ public class MappingPathsChoiceTests
                 new Domain.Mapping.CollectionMapping
                 {
                     DestinationElementName = "Rps", SourceCollectionPath = "infDPS", SingleObjectAsItem = true,
+                    WhenEmpty = new Domain.Mapping.MappingTemplate
+                    {
+                        Complex = [new Domain.Mapping.ComplexMapping { DestinationElementName = "B", Content = new Domain.Mapping.MappingTemplate { Fields = [Domain.Mapping.FieldMapping.Direct("y", "w")] } }],
+                    },
                     ItemContent = new Domain.Mapping.MappingTemplate
                     {
                         Complex = [new Domain.Mapping.ComplexMapping { DestinationElementName = "A", Content = new Domain.Mapping.MappingTemplate { Fields = [Domain.Mapping.FieldMapping.Direct("x", "v")] } }],
@@ -38,6 +42,7 @@ public class MappingPathsChoiceTests
 
         var rps = Assert.Single(rebuilt.Collections);
         Assert.True(rps.SingleObjectAsItem); // opção não se perde nas camadas
+        Assert.Equal(["B"], rps.WhenEmpty!.Complex.Select(c => c.DestinationElementName)); // item de reserva também não (ADR-0027)
         Assert.Equal(["A"], rps.ItemContent.Complex.Select(c => c.DestinationElementName)); // B não sai vazio
     }
 }

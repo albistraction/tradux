@@ -30,11 +30,17 @@ public sealed class DraftDesignService
     private readonly XsdImportSecurityOptions _importOptions;
     private readonly GenerationLimits _limits;
     private readonly AuditTrail? _audit;
+    private readonly IReferenceTableStore? _referenceTables;
+    private readonly TimeProvider _time;
 
     /// <param name="audit">Destino da auditoria de <see cref="TestAsync"/> e <see cref="QualityAsync"/>; sem ele, essas operações recusam.</param>
+    /// <param name="referenceTables">Tabelas de referência da organização (ADR-0027): o rascunho usa a versão vigente de cada uma.</param>
     public DraftDesignService(
-        RuleOperatorCatalog? catalog = null, XsdImportSecurityOptions? importOptions = null, GenerationLimits? limits = null, IAuditSink? audit = null)
+        RuleOperatorCatalog? catalog = null, XsdImportSecurityOptions? importOptions = null, GenerationLimits? limits = null, IAuditSink? audit = null,
+        IReferenceTableStore? referenceTables = null, TimeProvider? time = null)
     {
+        _referenceTables = referenceTables;
+        _time = time ?? TimeProvider.System;
         _limits = (limits ?? GenerationLimits.Default).Validated();
         _audit = audit is null ? null : new AuditTrail(audit);
         _catalog = catalog ?? RuleOperatorCatalog.CreateDefault();
@@ -53,7 +59,8 @@ public sealed class DraftDesignService
                 o.Definition.MaxArguments == int.MaxValue ? null : o.Definition.MaxArguments,
                 o.Metadata.Result.ToString(),
                 o.Metadata.RepeatsLastParameter,
-                o.Metadata.Parameters.Select(p => new OperatorParameterInfo(p.Name, p.Description, p.Kind.ToString())).ToList()))
+                o.Metadata.Parameters.Select(p => new OperatorParameterInfo(p.Name, p.Description, p.Kind.ToString())).ToList(),
+                o.Metadata.RepeatGroupSize))
             .ToList();
 
     /// <summary>
@@ -143,6 +150,10 @@ public sealed class DraftDesignService
         foreach (var collection in template.Collections)
         {
             RequireWellFormed(collection.ItemContent, depth + 1);
+            if (collection.WhenEmpty is { } whenEmpty)
+            {
+                RequireWellFormed(whenEmpty, depth + 1);
+            }
         }
     }
 
@@ -210,12 +221,51 @@ public sealed class DraftDesignService
     /// <exception cref="ArgumentException">Schema, XSD de origem ou entrada malformados, ou entrada acima dos limites.</exception>
     public async Task<DraftTestResult> TestAsync(DraftTestRequest request, AccessPrincipal principal, CancellationToken cancellationToken = default)
     {
-        var result = Test(request);
+        var pinned = await PinAsync(principal, request?.Mapping, request?.LookupTables, cancellationToken).ConfigureAwait(false);
+        var result = Test(request!, pinned);
         await AuditAsync(principal, "test", result.Publishable, cancellationToken).ConfigureAwait(false);
         return result;
     }
 
-    internal DraftTestResult Test(DraftTestRequest request)
+    /// <summary>
+    /// Compila uma regra isolada (operadores, aridade, tipos de literal, tabelas) com as
+    /// tabelas de referência vigentes da organização. Devolve nulo se compila, ou a
+    /// mensagem do erro — usado para validar propostas do assistente (ADR-0028).
+    /// </summary>
+    public async Task<string?> CheckRuleAsync(
+        Domain.Mapping.RuleNode rule, IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? lookupTables,
+        AccessPrincipal principal, CancellationToken cancellationToken = default)
+    {
+        var probe = new Domain.Mapping.MappingTemplate { Fields = [new Domain.Mapping.FieldMapping("probe", rule)] };
+        IReadOnlyDictionary<string, PinnedReferenceTable> pinned;
+        try
+        {
+            pinned = await PinAsync(principal, probe, lookupTables, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ArgumentException ex)
+        {
+            return ex.Message;
+        }
+
+        try
+        {
+            Engine.Compilation.TemplateCompiler.CompileRule(
+                rule, _catalog, lookupTables, pinned.ToDictionary(t => t.Key, t => t.Value.ToTable(t.Key), StringComparer.Ordinal));
+            return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return ex.Message;
+        }
+    }
+
+    /// <summary>Tabelas de referência vigentes da organização que o rascunho usa (ADR-0027).</summary>
+    private Task<IReadOnlyDictionary<string, PinnedReferenceTable>> PinAsync(
+        AccessPrincipal principal, Domain.Mapping.MappingTemplate? mapping,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? lookupTables, CancellationToken cancellationToken) =>
+        ReferenceData.ReferenceTablePinning.PinAsync(_referenceTables, _compiler, principal.OrganizationId, mapping, lookupTables, cancellationToken);
+
+    internal DraftTestResult Test(DraftTestRequest request, IReadOnlyDictionary<string, PinnedReferenceTable>? referenceTables = null)
     {
         // Corpo JSON sem "schema"/"mapping" chega com null apesar do tipo não anulável.
         if (request.Schema is null || request.Mapping is null)
@@ -223,8 +273,13 @@ public sealed class DraftDesignService
             throw new ArgumentException("Informe 'schema' e 'mapping'.", nameof(request));
         }
 
-        var content = SnapshotJson.Rehydrate(SnapshotContent.FromUpload(request.Schema, request.Mapping, request.LookupTables, request.SourceSchema));
+        var content = SnapshotJson.Rehydrate(SnapshotContent.FromUpload(request.Schema, request.Mapping, request.LookupTables, request.SourceSchema)) with
+        {
+            ReferenceTables = referenceTables ?? new Dictionary<string, PinnedReferenceTable>(StringComparer.Ordinal),
+        };
 
+        // Contexto da requisição (operadores param/now): instante fixo do pedido ou o relógio.
+        var context = RequestContext.Of(RequestParameters.Validate(request.Parameters, _limits), request.Now ?? _time.GetUtcNow());
         SourceDataTree sourceData;
         if (request.SourceXml is { Length: > 0 } sourceXml)
         {
@@ -235,7 +290,7 @@ public sealed class DraftDesignService
 
             try
             {
-                sourceData = SourceInputs.Xml(ImportSource(content), sourceXml, _limits);
+                sourceData = SourceInputs.Xml(ImportSource(content), sourceXml, _limits, context);
             }
             catch (SourceXmlException ex)
             {
@@ -244,7 +299,7 @@ public sealed class DraftDesignService
         }
         else
         {
-            sourceData = SourceInputs.Json(request.Data, _limits);
+            sourceData = SourceInputs.Json(request.Data, _limits, context);
         }
 
         Engine.Compilation.CompiledTemplate template;
@@ -271,6 +326,12 @@ public sealed class DraftDesignService
             return new DraftTestResult(false, compileDiagnostics, null, null, contentHash);
         }
 
+        // Parâmetro obrigatório sem valor de teste: a mesma recusa que o integrador receberia.
+        if (RequestParameters.Missing(template.RequiredParameters, context.Parameters) is { Count: > 0 } missing)
+        {
+            return new DraftTestResult(false, compileDiagnostics.Concat(missing).ToList(), null, null, contentHash);
+        }
+
         var outcome = XmlGenerationEngine.Generate(template, sourceData);
         var generation = GenerationResultMapper.ToContract(outcome);
 
@@ -292,7 +353,8 @@ public sealed class DraftDesignService
     /// <exception cref="ArgumentException">Schema ou mapeamento malformados.</exception>
     public async Task<DraftQualityResult> QualityAsync(DraftQualityRequest request, AccessPrincipal principal, CancellationToken cancellationToken = default)
     {
-        var result = Quality(request);
+        var pinned = await PinAsync(principal, request?.Mapping, request?.LookupTables, cancellationToken).ConfigureAwait(false);
+        var result = Quality(request!, pinned);
         await AuditAsync(principal, "quality", result.Passed, cancellationToken).ConfigureAwait(false);
         return result;
     }
@@ -302,14 +364,17 @@ public sealed class DraftDesignService
             .RecordAsync(principal.OrganizationId, principal.Actor, "template.test", $"design:{kind}",
                 passed ? AuditTrail.Success : AuditTrail.Rejected, new() { ["kind"] = kind }, cancellationToken);
 
-    internal DraftQualityResult Quality(DraftQualityRequest request)
+    internal DraftQualityResult Quality(DraftQualityRequest request, IReadOnlyDictionary<string, PinnedReferenceTable>? referenceTables = null)
     {
         if (request.Schema is null || request.Mapping is null)
         {
             throw new ArgumentException("Informe 'schema' e 'mapping'.", nameof(request));
         }
 
-        var content = SnapshotJson.Rehydrate(SnapshotContent.FromUpload(request.Schema, request.Mapping, request.LookupTables));
+        var content = SnapshotJson.Rehydrate(SnapshotContent.FromUpload(request.Schema, request.Mapping, request.LookupTables)) with
+        {
+            ReferenceTables = referenceTables ?? new Dictionary<string, PinnedReferenceTable>(StringComparer.Ordinal),
+        };
 
         Engine.Compilation.CompiledTemplate template;
         try
@@ -329,7 +394,8 @@ public sealed class DraftDesignService
             return new DraftQualityResult(false, compileDiagnostics, Contracts.Quality.QualityReport.Empty);
         }
 
-        var report = Application.Quality.StructuralTestRunner.Run(template, content.Mapping, content.LookupTables);
+        var context = RequestContext.Of(RequestParameters.Validate(request.Parameters, _limits), request.Now ?? _time.GetUtcNow());
+        var report = Application.Quality.StructuralTestRunner.Run(template, content.Mapping, Application.Quality.QualityTables.Keys(content), context: context);
         return new DraftQualityResult(report.Passed, compileDiagnostics, report);
     }
 

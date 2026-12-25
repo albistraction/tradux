@@ -267,7 +267,7 @@ public static class XsdSchemaImporter
 
         var rootContent = complexType.ContentTypeParticle switch
         {
-            XmlSchemaGroupBase group => BuildParticle(group, new BuildContext(complexType), depth: 1),
+            XmlSchemaGroupBase group => WithAttributes(BuildParticle(group, new BuildContext(complexType), depth: 1), complexType),
             _ => throw new NotSupportedException(
                 "O conteúdo do tipo complexo raiz precisa ser xs:sequence, xs:choice ou xs:all."),
         };
@@ -277,7 +277,6 @@ public static class XsdSchemaImporter
             RootElementName = rootElement.Name ?? throw new InvalidOperationException("Elemento raiz sem nome."),
             TargetNamespace = rootElement.QualifiedName.Namespace is { Length: > 0 } ns ? ns : null,
             RootContent = rootContent,
-            Attributes = ExtractAttributes(complexType),
         };
 
         return new ImportedXsd { Schema = schema, SchemaSet = schemaSet, ContentHash = contentHash };
@@ -418,8 +417,10 @@ public static class XsdSchemaImporter
             }
 
             var nestedContent = complexType.ContentTypeParticle is XmlSchemaGroupBase group
-                ? BuildParticle(group, context, depth + 1)
-                : OpaqueContent;
+                ? WithAttributes(BuildParticle(group, context, depth + 1), complexType)
+                : complexType.ContentType == XmlSchemaContentType.Empty && AttributeItems(complexType) is { Count: > 0 } onlyAttributes
+                    ? new SchemaParticle { Kind = ParticleKind.Sequence, Cardinality = Cardinality.Single, Items = onlyAttributes }
+                    : OpaqueContent;
             visiting.Remove(complexType);
 
             return new ComplexElementItem
@@ -445,20 +446,40 @@ public static class XsdSchemaImporter
         };
     }
 
-    private static IReadOnlyList<SchemaAttribute> ExtractAttributes(XmlSchemaComplexType complexType)
+    /// <summary>
+    /// Atributos do tipo (ADR-0029) como itens escalares "@nome" no início do conteúdo do
+    /// elemento dono: mapeáveis, testados e validados como campos; o gerador os escreve como
+    /// atributo e eles nunca contam como conteúdo de bloco opcional nem como ramo de choice.
+    /// </summary>
+    private static SchemaParticle WithAttributes(SchemaParticle content, XmlSchemaComplexType complexType)
     {
-        var result = new List<SchemaAttribute>();
-        foreach (var value in complexType.AttributeUses.Values)
-        {
-            if (value is not XmlSchemaAttribute attribute)
-            {
-                continue;
-            }
+        var attributes = AttributeItems(complexType);
+        return attributes.Count == 0
+            ? content
+            : new SchemaParticle { Kind = content.Kind, Cardinality = content.Cardinality, Items = [.. attributes, .. content.Items] };
+    }
 
-            result.Add(new SchemaAttribute
+    private static List<SchemaParticleItem> AttributeItems(XmlSchemaComplexType complexType)
+    {
+        var result = new List<SchemaParticleItem>();
+        foreach (var attribute in complexType.AttributeUses.Values.OfType<XmlSchemaAttribute>()
+                     .Where(a => a.Use != XmlSchemaUse.Prohibited && a.QualifiedName.Namespace.Length == 0)
+                     .OrderBy(a => a.QualifiedName.Name, StringComparer.Ordinal))
+        {
+            var name = attribute.QualifiedName.Name is { Length: > 0 } qualified ? qualified : attribute.Name ?? throw new InvalidOperationException("Atributo sem nome.");
+            // Valor fixo do schema: sempre emitido (como já era no elemento raiz); senão, obrigatório pelo "use".
+            var required = attribute.FixedValue is not null || attribute.Use == XmlSchemaUse.Required;
+            result.Add(new ScalarElementItem
             {
-                Name = attribute.QualifiedName.Name is { Length: > 0 } qualified ? qualified : attribute.Name ?? throw new InvalidOperationException("Atributo sem nome."),
-                FixedValue = attribute.FixedValue,
+                Element = new SchemaElement
+                {
+                    Name = SchemaElement.AttributePrefix + name,
+                    Cardinality = required ? Cardinality.Single : Cardinality.Optional,
+                    Nillability = Nillability.NotNillable,
+                    ScalarType = ResolveScalarType(attribute.AttributeSchemaType),
+                    DefaultValue = attribute.FixedValue ?? attribute.DefaultValue,
+                    Facets = XsdFacetReader.Read(attribute.AttributeSchemaType),
+                },
             });
         }
 

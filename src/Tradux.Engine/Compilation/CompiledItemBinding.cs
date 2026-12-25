@@ -45,4 +45,7 @@ public sealed class CompiledCollectionBinding : CompiledItemBinding
     public Func<SourceDataTree, object?>? Filter { get; init; }
     public Func<SourceDataTree, object?>? OrderByKey { get; init; }
     public required CompiledParticle ItemContent { get; init; }
+
+    /// <summary>Item único emitido no escopo em volta quando a coleção fica vazia (ADR-0027); nulo = nada.</summary>
+    public CompiledParticle? WhenEmpty { get; init; }
 }

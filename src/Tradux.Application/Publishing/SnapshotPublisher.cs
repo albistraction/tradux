@@ -27,10 +27,31 @@ public sealed record PublicationResult(
 /// </summary>
 internal sealed record PublicationCandidate(SnapshotContent Content, string XsdContentHash, CompiledTemplate Template, SourceSchema? Source)
 {
+    /// <summary>
+    /// Versões de layout alternativas já preparadas (ADR-0030), na ordem de fallback depois da
+    /// principal; <see cref="Content"/> as carrega em <see cref="SnapshotContent.AlternateLayouts"/>.
+    /// </summary>
+    public IReadOnlyList<PublicationCandidate> Alternates { get; init; } = [];
+
+    /// <summary>Todas as variantes preparadas: a principal (este candidato) e as alternativas.</summary>
+    public IReadOnlyList<PublicationCandidate> Layouts => [this, .. Alternates];
+
+    /// <summary>Identificador das condições de layout; nulo sem versões de layout com condições.</summary>
+    public Engine.Layouts.LayoutIdentifier? LayoutIdentifier =>
+        Content.Layout is null ? null : Engine.Layouts.LayoutIdentifier.Create(Layouts.Select(l => l.Content.Layout!).ToList());
+
     /// <summary>Hash do snapshot: conteúdo + (se houver) camadas exatas do manifesto (ADR-0003 §3). Único lugar desta regra.</summary>
     public string SnapshotHash(SnapshotManifest? manifest)
     {
         var contentHash = SnapshotCompiler.ComputeContentHash(XsdContentHash, Content);
+        if (Alternates.Count > 0)
+        {
+            // Versões de layout (ADR-0030): o hash de cada alternativa, na ordem — só com alternativas, hashes anteriores não mudam.
+            var alternates = string.Join('|', Alternates.Select(a => SnapshotCompiler.ComputeContentHash(a.XsdContentHash, a.Content)));
+            contentHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(contentHash + "|layouts:" + alternates)));
+        }
+
         if (manifest is null)
         {
             return contentHash;
@@ -51,8 +72,55 @@ internal sealed record PublicationCandidate(SnapshotContent Content, string XsdC
 /// </summary>
 internal sealed class SnapshotPublisher(ITemplateSnapshotRepository repository, SnapshotCompiler compiler, Generation.GenerationLimits limits)
 {
-    /// <summary>Normaliza e compila; nulo (com a falha crítica) se o conteúdo não serializa, não importa ou não compila.</summary>
+    /// <summary>Tamanho máximo (JSON UTF-8) das tabelas de referência fixadas num snapshot (ADR-0027).</summary>
+    public const int MaxPinnedReferenceTablesBytes = 8 * 1024 * 1024;
+
+    public const string PinnedReferenceTablesTooLargeCode = "SNAPSHOT_REFERENCE_TABLES_TOO_LARGE";
+
+    /// <summary>
+    /// Normaliza e compila cada versão de layout (ADR-0030); nulo (com a falha crítica) se a
+    /// configuração de layout é inválida ou alguma variante não serializa, não importa ou não compila.
+    /// </summary>
     public PublicationCandidate? Prepare(SnapshotContent content, out Diagnostic? failure)
+    {
+        if (LayoutRules.Problems(content) is { Count: > 0 } problems)
+        {
+            failure = Diagnostic.Critical(LayoutRules.InvalidCode, $"Versões de layout inválidas: {string.Join("; ", problems)}.",
+                "Confira rótulos, condições de identificação e ordem das versões de layout.");
+            return null;
+        }
+
+        if (content.AlternateLayouts is not { Count: > 0 } alternates)
+        {
+            return PrepareVariant(content, out failure);
+        }
+
+        var principal = PrepareVariant(content with { AlternateLayouts = null }, out failure);
+        if (principal is null)
+        {
+            return null;
+        }
+
+        var prepared = new List<PublicationCandidate>();
+        foreach (var alternate in alternates)
+        {
+            if (PrepareVariant(alternate, out failure) is not { } candidate)
+            {
+                failure = failure! with { Message = $"Versão de layout '{alternate.Layout?.SourceLayout}': {failure.Message}" };
+                return null;
+            }
+
+            prepared.Add(candidate);
+        }
+
+        return principal with
+        {
+            Content = principal.Content with { AlternateLayouts = prepared.Select(p => p.Content).ToList() },
+            Alternates = prepared,
+        };
+    }
+
+    private PublicationCandidate? PrepareVariant(SnapshotContent content, out Diagnostic? failure)
     {
         try
         {
@@ -62,6 +130,16 @@ internal sealed class SnapshotPublisher(ITemplateSnapshotRepository repository, 
         {
             failure = Diagnostic.Critical(Generation.XmlGenerationService.SnapshotCompilationFailedCode,
                 $"Conteúdo não pode ser normalizado para publicação ({ex.GetType().Name}).");
+            return null;
+        }
+
+        if (content.ReferenceTables.Count > 0
+            && System.Text.Encoding.UTF8.GetByteCount(System.Text.Json.JsonSerializer.Serialize(content.ReferenceTables, SnapshotJson.Options)) > MaxPinnedReferenceTablesBytes)
+        {
+            // O snapshot embute as tabelas num documento só (limite de 16 MB do MongoDB): reprova aqui, auditado, em vez de 500 na gravação.
+            failure = Diagnostic.Critical(PinnedReferenceTablesTooLargeCode,
+                $"As tabelas de referência usadas pelo template somam mais de {MaxPinnedReferenceTablesBytes / (1024 * 1024)} MiB. " +
+                "Divida o template ou reduza as tabelas (só as colunas e linhas necessárias).");
             return null;
         }
 

@@ -122,7 +122,7 @@ public class SecurityAndDiagnosticsTests
     [Fact]
     public void Roles_expand_to_the_section_20_permissions_and_runtime_is_use_only()
     {
-        Assert.Equal(11, Permissions.All.Count);
+        Assert.Equal(12, Permissions.All.Count);
         Assert.Equal(Permissions.All.Order(), Roles.Expand([Roles.Admin]).Order());
         Assert.Equal([Permissions.TemplateUse], Roles.Expand([Roles.Runtime]));
         Assert.DoesNotContain(Permissions.TemplatePublish, Roles.Expand([Roles.Editor]));

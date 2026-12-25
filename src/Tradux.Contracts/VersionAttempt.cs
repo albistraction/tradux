@@ -12,4 +12,13 @@ public sealed record VersionAttempt(
     bool Success,
     IReadOnlyList<Diagnostic> Diagnostics,
     [property: JsonPropertyName("durationMs"), JsonConverter(typeof(MillisecondsTimeSpanJsonConverter))]
-    TimeSpan Duration);
+    TimeSpan Duration)
+{
+    /// <summary>Versão de layout de origem tentada (ADR-0030); omitida quando o template não tem versões de layout.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceLayout { get; init; }
+
+    /// <summary>Versão de layout de destino que essa variante produz (declarada pelo autor); omitida se não houver.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TargetLayout { get; init; }
+}

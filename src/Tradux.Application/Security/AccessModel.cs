@@ -18,10 +18,13 @@ public static class Permissions
     public const string DiagnosticCapture = "diagnostic.capture";
     public const string AuditRead = "audit.read";
 
+    /// <summary>Usar o assistente de mapeamento com o Claude (ADR-0028): envia o rascunho à Anthropic.</summary>
+    public const string AssistantUse = "assistant.use";
+
     public static IReadOnlyList<string> All { get; } =
     [
         TemplateRead, TemplateCreate, TemplateEdit, TemplateTest, TemplatePublish, TemplateUse,
-        TemplateArchive, TemplateImport, TemplateExport, DiagnosticCapture, AuditRead,
+        TemplateArchive, TemplateImport, TemplateExport, DiagnosticCapture, AuditRead, AssistantUse,
     ];
 }
 
@@ -37,7 +40,7 @@ public static class Roles
     {
         [Admin] = Permissions.All.ToHashSet(StringComparer.Ordinal),
         [Runtime] = new HashSet<string>(StringComparer.Ordinal) { Permissions.TemplateUse },
-        [Editor] = new HashSet<string>(StringComparer.Ordinal) { Permissions.TemplateRead, Permissions.TemplateCreate, Permissions.TemplateEdit, Permissions.TemplateTest },
+        [Editor] = new HashSet<string>(StringComparer.Ordinal) { Permissions.TemplateRead, Permissions.TemplateCreate, Permissions.TemplateEdit, Permissions.TemplateTest, Permissions.AssistantUse },
         [Auditor] = new HashSet<string>(StringComparer.Ordinal) { Permissions.TemplateRead, Permissions.AuditRead },
     };
 

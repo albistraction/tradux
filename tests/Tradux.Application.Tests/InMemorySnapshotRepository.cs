@@ -10,7 +10,7 @@ namespace Tradux.Application.Tests;
 /// repositório" sem MongoDB. Semântica de publicação igual à do adaptador
 /// real: versão sequencial por chave, um único ativo.
 /// </summary>
-internal sealed class InMemorySnapshotRepository : ITemplateSnapshotRepository
+internal sealed class InMemorySnapshotRepository : ITemplateSnapshotRepository, IReferenceTableUsage
 {
     private readonly object _gate = new();
     private readonly List<TemplateSnapshot> _snapshots = [];
@@ -167,6 +167,19 @@ internal sealed class InMemorySnapshotRepository : ITemplateSnapshotRepository
             }
 
             return Task.FromResult<TemplateSnapshot?>(_snapshots[target]);
+        }
+    }
+
+    public Task<IReadOnlyList<TemplateTablePins>> ListActivePinsAsync(string organizationId, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            IReadOnlyList<TemplateTablePins> result = _snapshots
+                .Where(s => s.Key.OrganizationId == organizationId && s.Status == SnapshotStatus.Active && s.Content.ReferenceTables.Count > 0)
+                .Select(s => new TemplateTablePins(s.Key, s.Version, s.Content.ReferenceTables.ToDictionary(
+                    t => t.Key, t => new Contracts.ReferenceData.ReferenceTablePin(t.Value.Version, t.Value.ContentHash), StringComparer.Ordinal)))
+                .ToList();
+            return Task.FromResult(result);
         }
     }
 

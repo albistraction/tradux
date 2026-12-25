@@ -6,6 +6,7 @@ using Tradux.Application.Generation;
 using Tradux.Application.Layers;
 using Tradux.Application.Ports;
 using Tradux.Application.Publishing;
+using Tradux.Application.ReferenceData;
 using Tradux.Application.Security;
 using Tradux.Application.Snapshots;
 using Tradux.Engine.Operators;
@@ -32,6 +33,8 @@ public static class ServiceRegistration
         services.AddSingleton(securityOptions);
         services.AddSingleton(generationOptions);
         services.AddSingleton(configuration.Section<DesignOptions>(DesignOptions.SectionName));
+        services.AddSingleton(configuration.Section<ReferenceTableLimits>(ReferenceTableLimits.SectionName).Validated());
+        services.AddSingleton(TimeProvider.System);
         var knowledgeOptions = configuration.Section<KnowledgeOptions>(KnowledgeOptions.SectionName);
         services.AddSingleton(sp =>
         {
@@ -67,6 +70,17 @@ public static class ServiceRegistration
             sp.GetRequiredService<MongoTemplateSnapshotRepository>(), sp.GetRequiredService<CompiledSnapshotCache>()));
         services.AddSingleton<ISnapshotChangeFeed, MongoSnapshotChangeFeed>();
         services.AddSingleton<ITemplateCatalog>(sp => sp.GetRequiredService<MongoTemplateSnapshotRepository>());
+        services.AddSingleton<IReferenceTableUsage>(sp => sp.GetRequiredService<MongoTemplateSnapshotRepository>());
+        services.AddSingleton<IReferenceTableStore, MongoReferenceTableStore>();
+        services.AddSingleton(sp => new ReferenceTableService(
+            sp.GetRequiredService<IReferenceTableStore>(),
+            sp.GetRequiredService<IReferenceTableUsage>(),
+            sp.GetRequiredService<ITemplateSnapshotRepository>(),
+            sp.GetRequiredService<ContentPublicationService>(),
+            sp.GetRequiredService<LayeredTemplateService>(),
+            sp.GetRequiredService<IAuditSink>(),
+            sp.GetRequiredService<ReferenceTableLimits>(),
+            sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<ITemplateLayerRepository, MongoTemplateLayerRepository>();
         services.AddSingleton<ITemplateBindingRepository, MongoTemplateBindingRepository>();
         services.AddSingleton<ITemplateUpdateRepository, MongoTemplateUpdateRepository>();
@@ -83,7 +97,21 @@ public static class ServiceRegistration
             sp.GetRequiredService<IAuditSink>()));
         services.AddSingleton(sp => new ContentPublicationService(
             sp.GetRequiredService<ITemplateSnapshotRepository>(), sp.GetRequiredService<SnapshotCompiler>(), sp.GetRequiredService<IAuditSink>(),
-            sp.GetRequiredService<GenerationLimits>()));
+            sp.GetRequiredService<GenerationLimits>(), sp.GetRequiredService<IReferenceTableStore>(), sp.GetRequiredService<ITemplateOwnershipStore>()));
+
+        // Dono único por template e carga declarativa do manifesto (ADR-0031).
+        services.AddSingleton<ITemplateOwnershipStore, MongoTemplateOwnershipStore>();
+        services.AddSingleton(sp => new Tradux.Application.Seeding.TemplateOwnershipService(
+            sp.GetRequiredService<ITemplateOwnershipStore>(), sp.GetRequiredService<IAuditSink>()));
+        services.AddSingleton(sp => new Tradux.Application.Seeding.TemplateSeedService(
+            sp.GetRequiredService<ITemplateSnapshotRepository>(),
+            sp.GetRequiredService<ITemplateOwnershipStore>(),
+            sp.GetRequiredService<Tradux.Application.Packaging.PackageService>(),
+            sp.GetRequiredService<LayeredTemplateService>(),
+            sp.GetRequiredService<IAuditSink>()));
+        services.AddSingleton(configuration.Section<SeedOptions>(SeedOptions.SectionName));
+        services.AddSingleton<SeedState>();
+        services.AddHostedService<TemplateSeedHostedService>();
 
         services.AddSingleton(_ => RuleOperatorCatalog.CreateDefault());
         services.AddSingleton(sp => new SnapshotCompiler(sp.GetRequiredService<RuleOperatorCatalog>()));
@@ -92,10 +120,18 @@ public static class ServiceRegistration
         services.AddSingleton(sp => new XmlGenerationService(
             sp.GetRequiredService<CompiledSnapshotCache>(),
             generationOptions.MaxCandidateVersions,
-            sp.GetRequiredService<GenerationLimits>()));
+            sp.GetRequiredService<GenerationLimits>(),
+            sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton(configuration.Section<GenerationLimits>(GenerationLimits.SectionName));
         services.AddSingleton(sp => new DraftDesignService(
-            sp.GetRequiredService<RuleOperatorCatalog>(), limits: sp.GetRequiredService<GenerationLimits>(), audit: sp.GetRequiredService<IAuditSink>()));
+            sp.GetRequiredService<RuleOperatorCatalog>(), limits: sp.GetRequiredService<GenerationLimits>(), audit: sp.GetRequiredService<IAuditSink>(),
+            referenceTables: sp.GetRequiredService<IReferenceTableStore>(), time: sp.GetRequiredService<TimeProvider>()));
+        var assistantOptions = configuration.Section<Tradux.Infrastructure.Anthropic.AnthropicAssistantOptions>(Tradux.Infrastructure.Anthropic.AnthropicAssistantOptions.SectionName);
+        services.AddSingleton(sp => new Tradux.Application.Assistant.MappingAssistantService(
+            sp.GetRequiredService<DraftDesignService>(),
+            assistantOptions.Enabled ? new Tradux.Infrastructure.Anthropic.AnthropicAssistantModel(assistantOptions) : null,
+            sp.GetRequiredService<IReferenceTableStore>(),
+            sp.GetRequiredService<IAuditSink>()));
         services.AddSingleton(sp => new LayeredTemplateService(
             sp.GetRequiredService<ITemplateLayerRepository>(),
             sp.GetRequiredService<ITemplateBindingRepository>(),
@@ -103,7 +139,9 @@ public static class ServiceRegistration
             sp.GetRequiredService<ITemplateSnapshotRepository>(),
             sp.GetRequiredService<IAuditSink>(),
             sp.GetRequiredService<SnapshotCompiler>(),
-            sp.GetRequiredService<GenerationLimits>()));
+            sp.GetRequiredService<GenerationLimits>(),
+            sp.GetRequiredService<IReferenceTableStore>(),
+            sp.GetRequiredService<ITemplateOwnershipStore>()));
         services.AddSingleton(sp =>
         {
             var logger = sp.GetRequiredService<ILogger<SnapshotCacheInvalidator>>();
